@@ -17,7 +17,7 @@
 //
 // What's DIFFERENT from the AVR original, deliberately, per the design
 // doc's ESP32 architecture: this class only decides *which Baudot symbol
-// comes next* (nextSymbol()). It does NOT bit-bang FSK_PIN itself -- that
+// comes next* (nextSymbol()). It does NOT bit-bang KEY_DATA_PIN itself -- that
 // happens in the timer ISR (see FskTimer.h), which plays back symbols
 // this class produces one character-period ahead of time. Because of that
 // lookahead, Serial echo() of a typed character now happens up to ~1

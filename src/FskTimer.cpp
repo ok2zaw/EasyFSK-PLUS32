@@ -22,7 +22,7 @@ hw_timer_t *s_timer = nullptr;
 // design doc's "small lock-free single-producer/single-consumer ring
 // buffer" framing. ---
 volatile bool s_active = false;    // TxManager writes; true = ISR should run
-volatile bool s_rtsKeyed = false;  // TxManager writes; true = ISR leaves FSK_PIN alone
+volatile bool s_rtsKeyed = false;  // TxManager writes; true = ISR leaves KEY_DATA_PIN alone
 volatile uint8_t s_markLevel = HIGH;
 volatile uint8_t s_spaceLevel = LOW;
 
@@ -77,7 +77,7 @@ void ARDUINO_ISR_ATTR onHalfBit() {
 
     if (sym.baudotCode == Baudot::TX_END_FLAG) {
       s_endOfDataFlag = true;
-      s_halted = true; // park here -- FSK_PIN stays at its current (mark) level
+      s_halted = true; // park here -- KEY_DATA_PIN stays at its current (mark) level
                         // until TxManager notices and drives the tail sequence
       return;
     }
@@ -88,13 +88,13 @@ void ARDUINO_ISR_ATTR onHalfBit() {
       s_charStartedFlag = true;
     }
 
-    digitalWrite(FSK_PIN, s_spaceLevel); // start bit is always space
+    digitalWrite(KEY_DATA_PIN, s_spaceLevel); // start bit is always space
     s_bitPos++;
     s_midBit = true;
 
   } else if (s_bitPos == STOP_BIT_POS) {
     if (s_stopBitCounter == 0) {
-      digitalWrite(FSK_PIN, s_markLevel);
+      digitalWrite(KEY_DATA_PIN, s_markLevel);
       s_stopBitCounter = Baudot::STOP_BIT_HALF_PERIODS;
     } else {
       s_stopBitCounter--;
@@ -104,7 +104,7 @@ void ARDUINO_ISR_ATTR onHalfBit() {
     }
   } else {
     bool bit = s_sendingChar & (0x01 << s_bitPos);
-    digitalWrite(FSK_PIN, bit ? s_markLevel : s_spaceLevel);
+    digitalWrite(KEY_DATA_PIN, bit ? s_markLevel : s_spaceLevel);
     s_bitPos++;
     s_midBit = true;
   }
@@ -118,10 +118,10 @@ uint64_t halfBitTicksFor(float baudRate) {
 } // namespace
 
 void begin(float baudRate, bool markHigh) {
-  pinMode(FSK_PIN, OUTPUT);
+  // KEY_DATA_PIN is shared with CwTimer and was configured LOW by
+  // TxManager::prepareSafePins(); this engine drives it only while active.
   s_markLevel = markHigh ? HIGH : LOW;
   s_spaceLevel = markHigh ? LOW : HIGH;
-  digitalWrite(FSK_PIN, s_markLevel);
 
   // Arduino-ESP32 2.x timer API. The ESP32 APB timer clock is 80MHz;
   // divider 80 gives a 1MHz counter (one tick per microsecond).
@@ -154,9 +154,9 @@ void setActive(bool active, bool rtsKeyed) {
   s_active = active;
 }
 
-void holdMark() { digitalWrite(FSK_PIN, s_markLevel); }
-void holdSpace() { digitalWrite(FSK_PIN, s_spaceLevel); }
-void holdLow() { digitalWrite(FSK_PIN, LOW); }
+void holdMark() { digitalWrite(KEY_DATA_PIN, s_markLevel); }
+void holdSpace() { digitalWrite(KEY_DATA_PIN, s_spaceLevel); }
+void holdLow() { digitalWrite(KEY_DATA_PIN, LOW); }
 
 bool ringHasFreeSlot() { return !ringFull(); }
 

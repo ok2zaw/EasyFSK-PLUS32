@@ -39,7 +39,8 @@ TestDisplay display;
 void holdOutputsLow() {
   // No TX task, keying timers, I2C, UART2 or Ethernet are started here.
   // Preload output latches before enabling the output drivers.
-  const uint8_t pins[] = {PTT_PIN, PTT_PA_PIN, FSK_PIN, CW_KEY_PIN,
+  // GPIO12: CW output of the 0.1.x wiring this test was built for.
+  const uint8_t pins[] = {PTT_PIN, PTT_PA_PIN, KEY_DATA_PIN, 12,
                           ETH_OSC_EN_PIN};
   for (uint8_t pin : pins) {
     digitalWrite(pin, LOW);

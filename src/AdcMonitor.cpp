@@ -29,6 +29,7 @@ void publish(const AdcLevel::Reading &reading) {
     s_snapshot.levelPct = reading.levelPct;
   }
   s_snapshot.clipped = s_snapshot.clipped || reading.clipped;
+  if (reading.clipped) s_snapshot.clipEvents++;
   s_snapshot.valid = reading.valid;
   s_snapshot.updatedAtMs = millis();
   portEXIT_CRITICAL(&s_snapshotMux);
@@ -86,7 +87,7 @@ bool configureDma() {
   config.sample_freq_hz = kSampleRateHz;
   config.conv_mode = ADC_CONV_SINGLE_UNIT_1;
   config.format = ADC_DIGI_OUTPUT_FORMAT_TYPE1;
-  result = adc_digi_controller_config(&config);
+  result = adc_digi_controller_configure(&config);
   if (result != ESP_OK) {
     Serial.printf("ADC monitor: DMA configuration failed: %s\n", esp_err_to_name(result));
     return false;
@@ -118,6 +119,14 @@ Snapshot getSnapshot() {
   portENTER_CRITICAL(&s_snapshotMux);
   snapshot = s_snapshot;
   s_snapshot.clipped = false;
+  portEXIT_CRITICAL(&s_snapshotMux);
+  return snapshot;
+}
+
+Snapshot getSnapshotPeek() {
+  Snapshot snapshot;
+  portENTER_CRITICAL(&s_snapshotMux);
+  snapshot = s_snapshot;
   portEXIT_CRITICAL(&s_snapshotMux);
   return snapshot;
 }

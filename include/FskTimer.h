@@ -7,7 +7,8 @@
 // Half-bit hardware timer ISR + lookahead ring buffer.
 //
 // Per the design doc's architecture, this is the ONLY code that ever
-// toggles FSK_PIN, and it does so from inside the real ESP32 hardware
+// toggles the shared KEY_DATA_PIN during an RTTY session (CwTimer owns it
+// during CW sessions; the external router picks the FSK branch), and it does so from inside the real ESP32 hardware
 // timer ISR (ARDUINO_ISR_ATTR) -- not from loop()/task context like the
 // AVR original -- so on-air bit timing no longer depends on task
 // scheduling latency at all, even with LAN/web traffic competing for CPU.
@@ -25,8 +26,9 @@
 namespace FskTimer {
 
 // Sets up the hardware timer at 2x the given baud rate (one interrupt per
-// half-bit) and attaches the ISR. Call once from setup(), after pinMode()
-// on FSK_PIN.
+// half-bit) and attaches the ISR. Call once from setup(), after
+// TxManager::prepareSafePins() configured KEY_DATA_PIN LOW. Does not touch
+// the pin itself.
 void begin(float baudRate, bool markHigh);
 
 // Changes baud rate / polarity. Only safe to call while idle (no active
@@ -42,18 +44,18 @@ void resetForNewTx();
 
 // TxManager (sole writer) tells the ISR whether it should be running at
 // all, and whether this is an RTS-sourced session (in which case the ISR
-// leaves FSK_PIN alone entirely -- mirrors the AVR original's `!ptt ||
+// leaves KEY_DATA_PIN alone entirely -- mirrors the AVR original's `!ptt ||
 // rtsKeyed` early-return in processHalfBit()).
 void setActive(bool active, bool rtsKeyed);
 
-// Direct FSK_PIN level control for TxManager's lead/tail state machine.
+// Direct KEY_DATA_PIN level control for TxManager's lead/tail state machine.
 // ONLY safe to call while the ISR is inactive (active == false) or during
-// an RTS-sourced session (where the ISR never touches FSK_PIN itself) --
-// mirrors the handful of direct digitalWrite(FSK_PIN, ...) calls the AVR
+// an RTS-sourced session (where the ISR never touches KEY_DATA_PIN itself) --
+// mirrors the handful of direct digitalWrite(KEY_DATA_PIN, ...) calls the AVR
 // original makes from inside setPTT(), outside of processHalfBit().
-void holdMark();  // FSK_PIN = mark level (start of a Baudot-sourced key-up)
-void holdSpace(); // FSK_PIN = space level (end of a Baudot-sourced session)
-void holdLow();   // FSK_PIN = raw LOW (RTS-sourced sessions, both ends)
+void holdMark();  // KEY_DATA_PIN = mark level (start of a Baudot-sourced key-up)
+void holdSpace(); // KEY_DATA_PIN = space level (end of a Baudot-sourced session)
+void holdLow();   // KEY_DATA_PIN = raw LOW (RTS-sourced sessions, both ends)
 
 // Producer-side (TxManager) ring buffer access. pushSymbol() returns
 // false if the ring is momentarily full (TxManager should just try again

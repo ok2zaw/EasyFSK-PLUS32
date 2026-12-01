@@ -1,7 +1,7 @@
 # EasyFSK-PLUS32
 
 An ESP32 port of [EasyFSK-PLUS](https://github.com/ok2zaw/EasyFSK-PLUS) — an
-RTTY/FSK keyer with PTT/PA relay sequencing, a status LCD, and USB-serial
+RTTY/FSK keyer with PTT/PA relay sequencing, a status TFT, and USB-serial
 control from N1MM+ and similar logging/contest software.
 
 This is a **separate, standalone firmware**, not a fork or branch of the
@@ -25,16 +25,17 @@ See [`docs/design-decisions.md`](docs/design-decisions.md) for the full,
 running design log — including several **planned features not yet
 implemented in this code** (RTTY tuning indicator + spectrum waterfall,
 signal-quality meter, RX/TX audio level digipot trim via the rotary
-encoder, and an RTTY receive decoder). UART2 and
-the initial Winkey/CW engine are implemented, but the physical MCP23017
-`MODE_SEL_PIN` remains a stub. A separate TFT demo is hardware-verified;
-its synthetic FFT and RX/TX text are not yet connected to the main app.
+encoder, and an RTTY receive decoder).
 
-The agreed [TFT/MCP/shared-key integration plan](docs/tft-integration-plan.md)
-removes the physical nine-LED bar, moves the encoder and TFT reset to MCP,
-and shares GPIO5 between externally routed FSK/CW outputs. The GPIO table
-below and `Pins.h` still describe the current main application, before this
-migration. The plan includes the new J1/MCP allocation and bench criteria.
+**Firmware 0.2.0-dev** implements the hardware of the
+[TFT/MCP/shared-key integration plan](docs/tft-integration-plan.md): the
+16x2 I2C LCD is replaced by an ST7789 320x240 SPI TFT, the RX LED and TFT
+reset move to an MCP23017, and FSK/CW share GPIO5 (`KEY_DATA`) through an
+external router controlled by MCP `KEY_SEL`/`KEY_EN`. It is **not yet
+bench-verified** on the new wiring. The TFT shows status, TX source, RX
+audio level and transmitted text; the spectrum/waterfall of the standalone
+TFT demo still needs the real ADC FFT path. Encoder handling is not
+implemented. 0.1.x (LCD, separate CW output on GPIO12) is the `main` branch.
 
 ## Hardware
 
@@ -49,33 +50,46 @@ migration. The plan includes the new J1/MCP allocation and bench criteria.
 
 | Signal | GPIO | Notes |
 |---|---|---|
-| `FSK_PIN` | 5 | FSK keying output (mark/space) |
-| `CW_KEY_PIN` | 12 | Dedicated CW key output, active HIGH; GPIO12 is a boot strap and the external load must leave it LOW at reset |
+| `KEY_DATA_PIN` | 5 | Shared FSK/CW keying data; the external router sends it to the FSK or CW driver |
 | `PTT_PIN` | 16 | Main relay PTT, safety-critical, defaults LOW |
 | `PTT_PA_PIN` | 13 | PA/amp-stage PTT, safety-critical, defaults LOW |
 | `CPU_INH_PIN` | 35 | Hardware inhibit input (active LOW, **mandatory external pull-up**) |
-| Encoder A / B (`ENC_A_PIN` / `ENC_B_PIN`) | 2 / 14 | Legacy definitions; encoder firmware not implemented. The new target moves A/B to MCP and uses these GPIOs for TFT. GPIO2 still drives the current firmware's RX LED. |
-| `LED_RX_PIN` | 2 (current firmware) | RX indicator; confirmed hardware plan moves it to the MCP23017 before GPIO2 is used by the encoder |
 | `PTT_USB_RTS_PIN` | 39 | External hardware PTT-request input (active LOW, **mandatory external pull-up**) |
+| `RX_AUDIO_ADC_PIN` | 34 | RX audio level monitor (ADC1, DMA 20 kHz) |
 | UART2 TX / RX | 15 / 36 | FSK2 at 9600/8-N-1 or Winkey CW at 1200/8-N-2; RX is input-only |
-| I2C SDA / SCL (status LCD) | 32 / 33 | Moved off the ESP32 defaults — those pins are used by Ethernet |
+| TFT SCK / DIN / D/C | 14 / 12 / 2 | ST7789, write-only SPI at 4 MHz mode 3; TFT CS to GND, reset on MCP GPA7. **GPIO12 needs a 10k pull-down** (flash-voltage strap) |
+| I2C SDA / SCL (MCP23017 @ 0x20) | 32 / 33 | 400 kHz, 3.3V pull-ups; moved off the ESP32 defaults — those pins are used by Ethernet |
 | Ethernet | 19/21/22/25/26/27 (RMII data), 23/18 (MDC/MDIO), 17 (oscillator enable), 0 (REFCLK in) | Fixed by the ESP32 EMAC; PHY address is **1**, not the arduino-esp32 default of 0 |
 
-See `include/Pins.h` for the full rationale. GPIO12 is used for CW only
-because the external keying load is connected toward GND and must not pull
-the pin HIGH during reset. GPIO12 is the ESP32 flash-voltage strap; HIGH at
-reset can select 1.8V flash supply and prevent boot with 3.3V flash. Firmware
-initializes the CW output LOW before other peripherals.
+MCP23017: GPA0/1/2 encoder A/B/button (inputs, not used by firmware yet),
+GPA3 RX LED, GPA4-6 encoder-target LEDs, GPA7 TFT reset, GPB0 `KEY_SEL`
+(0=FSK, 1=CW), GPB1 `KEY_EN` (0=both branches LOW). `KEY_SEL`, `KEY_EN` and
+TFT reset need external resistors (pull-down, pull-down, pull-up) because
+the MCP starts with all pins as inputs.
+
+See `include/Pins.h` and the integration plan for the full rationale.
+GPIO12 is the ESP32 flash-voltage strap; HIGH at reset can select 1.8V
+flash supply and prevent boot with 3.3V flash, so the TFT module must not
+pull its DIN input HIGH. GPIO2 must allow LOW for the UART bootloader.
 
 ### Boot and input safety
 
-`PTT_PIN`, `PTT_PA_PIN`, and `CW_KEY_PIN` are driven to their inactive
-levels as the first operation in
-`setup()`, before Serial, LittleFS, LCD, Ethernet, or timers are initialized.
+`PTT_PIN`, `PTT_PA_PIN`, and `KEY_DATA_PIN` are driven LOW as the first
+operation in `setup()`, before Serial, LittleFS, I2C, the TFT, Ethernet, or
+timers are initialized. Then the MCP23017 is configured with `KEY_EN=0`,
+and only after that is the TFT reset and initialized.
 Firmware cannot control the earlier ESP32 ROM bootloader window, so the relay
 driver hardware should also provide external pull-downs on both PTT outputs.
-GPIO12's internal pull-down must keep the CW output at its safe LOW strap
-level until firmware takes control.
+The `KEY_EN` pull-down keeps both keying branches LOW until firmware takes
+control.
+
+Each TX session arms the router for its actual source (FSK for UART1,
+UART2 FSK2 and web; CW for Winkey): `KEY_DATA` LOW, `KEY_EN=0`, `KEY_SEL`,
+`KEY_EN=1`, each MCP write verified by read-back. After the PA tail the
+router is disabled again. If the MCP does not answer, the session is
+refused and the TFT shows `KEY ERR`. Inhibit drops PTT, PA and `KEY_DATA`
+directly, before `KEY_EN` is cleared over I2C. RTS-only PTT never enables a
+branch.
 
 GPIO35 (`CPU_INH_PIN`) and GPIO39 (`PTT_USB_RTS_PIN`) have no internal pull
 resistors. Both active-LOW inputs therefore require external pull-ups; do not
@@ -105,14 +119,15 @@ Flash both the firmware and the filesystem image — the web UI lives in
 firmware image.
 
 The build environment is pinned in `platformio.ini`: PlatformIO Espressif32
-7.1.3 with Arduino-ESP32 2.0.17 and exact library versions. The current verified
-release build uses 45,904 bytes of RAM (14.0%) and 971,821 bytes of its
-1,966,080-byte application slot (49.4%). Hardware testing is still required.
+7.1.3 with Arduino-ESP32 2.0.17 and exact library versions. The 0.2.0-dev
+build uses 65,868 bytes of static RAM (20.1%) and 1,169,077 bytes of its
+1,966,080-byte application slot (59.5%). Hardware testing is still required.
 
 Standalone ST7789 TFT wiring, synthetic FFT spectrum/waterfall demo,
 dark/light themes, RX/TX text line and serial commands:
 [`docs/tft-test.md`](docs/tft-test.md) (`pio run -e impero32_tft_test`).
-This uses temporary wiring in place of I2C/UART2/encoder connections.
+This uses the earlier temporary wiring (MOSI 32, D/C 33, RST 15), not the
+0.2.x target pins.
 
 ## Configuration
 
@@ -122,7 +137,7 @@ network) are stored as JSON at `/config.json` on LittleFS, editable via:
 - The web UI's **Configuration** tab (`http://<device-ip>/`), or
 - The serial `~` configuration menu, same command letters as the AVR
   original (`0`/`1` polarity, `4`/`5`/`7` baud, `L`/`T`/`l`/`t` PTT/PA
-  lead/tail, `C` callsign, `D`/`d` live LCD text, `?` show current config).
+  lead/tail, `C` callsign, `D`/`d` live TX text on the TFT, `?` show current config).
 
 Configuration saves are transactional: firmware writes and verifies
 `/config.tmp` before atomically replacing `/config.json`. A short write or
@@ -157,9 +172,9 @@ setting:
 - **`fsk2`** — a second RTTY control input at 9600/8-N-1, with the same
   `[` / `]` / `\` convention as the main serial link.
 - **`cw`** — K1EL **WinKey** host-protocol emulation at 1200/8-N-2. Logging
-  software configured for a WinKeyer keys CW on the dedicated `CW_KEY_PIN`
-  (GPIO12, HIGH=key down, LOW=key up), with the same PTT/PA lead-tail
-  sequencing as RTTY. RTTY continues to use `FSK_PIN` (GPIO5).
+  software configured for a WinKeyer keys CW on `KEY_DATA` (GPIO5,
+  HIGH=key down) routed to the CW branch, with the same PTT/PA lead-tail
+  sequencing as RTTY. RTTY uses the same GPIO routed to the FSK branch.
 
 The emulator identifies itself as a **WK2 (revision 23)**. It supports:
 
@@ -191,13 +206,14 @@ PTT/PA lead-tail sequencing, same shift-state/USOS handling), but the
 **architecture** changed where the ESP32 platform required or allowed an
 improvement:
 
-- **FSK_PIN is toggled directly from a hardware timer ISR**, not from
+- **The keying pin is toggled directly from a hardware timer ISR**, not from
   `loop()`/task context — removes any dependency on scheduling latency,
   which matters once LAN/web traffic is competing for CPU. The ISR plays
   back Baudot symbols that a separate task (`TxManager`) computes and
   queues about one character-period ahead of time — at RTTY speeds
-  (93–154ms/char) that's enormous slack for a ~2-4ms LCD write, so the
-  live status LCD text is genuinely live with zero timing cost.
+  (93–154ms/char) that's enormous slack. The TFT is drawn by its own
+  low-priority task on the other core from an event queue, so live TX
+  text costs the keying path only a non-blocking queue write.
 - **PTT/PA lead-tail sequencing is a non-blocking state machine**
   (checked every ~2ms via `millis()`), not blocking `delay()`. This is a
   deliberate improvement: the AVR original ignores abort/end commands

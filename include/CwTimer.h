@@ -5,8 +5,9 @@
 
 // ---------------------------------------------------------------------------
 // CW element-timer ISR + lookahead ring buffer -- the Winkey/CW counterpart
-// to FskTimer.h. It exclusively toggles the dedicated CW_KEY_PIN while a
-// Winkey-sourced transmission is active, driven from a real hardware timer
+// to FskTimer.h. It exclusively toggles the shared KEY_DATA_PIN while a
+// Winkey-sourced transmission is active (the external router selects the CW
+// branch; FskTimer owns the pin during RTTY sessions), driven from a real hardware timer
 // ISR so keying timing doesn't depend on task scheduling latency.
 //
 // Unlike FskTimer (which reprograms its timer alarm period per RTTY baud
@@ -18,8 +19,8 @@
 
 namespace CwTimer {
 
-// Sets up the dedicated CW output and fixed 1ms timer, then attaches the ISR.
-// Call once from setup(); the output is initialized idle LOW.
+// Sets up the fixed 1ms timer and attaches the ISR. Call once from setup(),
+// after TxManager::prepareSafePins() configured KEY_DATA_PIN LOW.
 void begin();
 
 // TxManager (sole writer) tells the ISR whether it should be running at
@@ -32,7 +33,7 @@ void setActive(bool active);
 // transmission.
 void resetForNewTx();
 
-// Direct CW_KEY_PIN level control for TxManager's lead/tail state machine,
+// Direct KEY_DATA_PIN level control for TxManager's lead/tail state machine,
 // mirroring FskTimer::holdMark()/holdSpace(). ONLY safe to call while the
 // ISR is inactive (active == false). CW's "key up" idle level is LOW (no
 // mark/space polarity concept -- this is a plain on/off key line).

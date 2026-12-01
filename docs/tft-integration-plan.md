@@ -2,9 +2,11 @@
 
 Datum dohody: 30. 11. 2026. Stav: plán cílové desky a firmwaru.
 
-Aktuální hlavní firmware má stále samostatné FSK/CW a LCD 16×2;
-nahrané TFT demo má provizorní piny. `include/Pins.h` zatím popisuje
-hlavní firmware. Nové zapojení se použije až s odpovídající verzí kódu.
+**1. 12. 2026 – firmware 0.2.0-dev (větev `feature/tft-display`)** používá
+cílové zapojení z této kapitoly; `include/Pins.h` ho popisuje. Na novém
+zapojení zatím nebyl ověřen. Větev `main` (0.1.x) má LCD 16×2 a samostatný
+CW výstup na GPIO12. Samostatné TFT demo (`impero32_tft_test`) má stále
+provizorní piny. Stav jednotlivých kroků je v kapitole 7.
 
 ## 1. Dohodnuté změny
 
@@ -223,6 +225,28 @@ TFT → běžný provoz. Zobrazovací nebo I/O chyba nesmí vyvolat PTT ani CW.
 
 Zachovat současné funkční TFT demo. Pro nové zapojení vytvořit zvláštní
 bring-up prostředí; nepřepsat jeho provizorní piny bez označení verze.
+
+### Stav ve firmwaru 0.2.0-dev
+
+| Krok | Stav |
+|---:|---|
+| 0 | Hotovo: `adc_digi_controller_configure`, překlad a nativní testy prochází |
+| 1 | Částečně: `McpIo` (ověřené zápisy, cache OLAT, odložené LED); samostatný test MCP a enkodér chybí, enkodér není implementovaný |
+| 2 | Kód hotový (`StatusDisplay`, reset přes GPA7, 4 MHz / mode 3 / INVOFF), čeká na ověření na desce |
+| 3 | Hardware, čeká |
+| 4 | Kód hotový (`KeyRouter`, sdílený `KEY_DATA_PIN`), čekají měření analyzátorem |
+| 5 | Kód hotový: stav, zdroj TX, polarita, úroveň RX audia s CLIP, TX text, LAN/IP; čeká na ověření |
+| 6–7 | Nezahájeno; spektrum/vodopád na TFT zatím nejsou |
+
+Odchylky a doplnění proti textu plánu:
+
+- Úroveň KEY_DATA během PA lead je LOW (stejně jako dříve v klidu při
+  markHigh); Mark nastaví FSK až s PTT jako dosud. Po PA tail je KEY_DATA LOW.
+- Abort během vysílání a konec Tune nyní okamžitě vrátí KEY_DATA do klidu
+  (CW key-up, FSK Mark), místo držení poslední úrovně po dobu PTT tail.
+- Bez odpovědi MCP se každá TX relace odmítne (`KEY ERR` na TFT, UART1
+  dostane `cmd:`). MCP nepřipojené při startu se za běhu znovu nehledá.
+- Text na TFT: začátek a konec TX začne nový řádek; čtyři řádky historie.
 
 ## 8. Integrační testy
 

@@ -6,7 +6,6 @@
 
 #include "ConfigStore.h"
 #include "FskTimer.h"
-#include "ModeSelect.h"
 #include "TxManager.h"
 #include "TciAfsk.h"
 #include "WebConfigApi.h"
@@ -22,12 +21,10 @@ struct DependencyMock {
   int fskReconfigureCount = 0;
   int tciApplyCount = 0;
   int winkeyApplyCount = 0;
-  int modeSelectCount = 0;
   Config txConfig;
   Config winkeyConfig;
   float baudRate = 0;
   bool markHigh = false;
-  bool cwMode = false;
 
   void reset() { *this = DependencyMock{}; }
 };
@@ -74,15 +71,6 @@ void applyConfig(const Config &cfg) {
 
 } // namespace WinkeyEmulator
 
-namespace ModeSelect {
-
-void setActive(bool cwActive) {
-  mock.modeSelectCount++;
-  mock.cwMode = cwActive;
-}
-
-} // namespace ModeSelect
-
 void setUp() {
   LittleFS.reset();
   mock.reset();
@@ -128,12 +116,12 @@ void test_idle_valid_update_is_saved_then_applied_everywhere() {
   TEST_ASSERT_EQUAL_INT(1, mock.fskReconfigureCount);
   TEST_ASSERT_EQUAL_INT(1, mock.tciApplyCount);
   TEST_ASSERT_EQUAL_INT(1, mock.winkeyApplyCount);
-  TEST_ASSERT_EQUAL_INT(1, mock.modeSelectCount);
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 50.0f, mock.baudRate);
   TEST_ASSERT_FALSE(mock.markHigh);
-  TEST_ASSERT_TRUE(mock.cwMode);
   TEST_ASSERT_EQUAL_UINT8(32, mock.txConfig.cwSpeedWpm);
   TEST_ASSERT_EQUAL_UINT8(32, mock.winkeyConfig.cwSpeedWpm);
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Uart2Mode::Cw),
+                          static_cast<uint8_t>(mock.winkeyConfig.uart2Mode));
 
   Config persisted;
   TEST_ASSERT_TRUE(configLoad(persisted));
@@ -158,7 +146,6 @@ void test_active_tx_rejects_update_without_save_or_live_change() {
   TEST_ASSERT_EQUAL_INT(0, mock.txApplyCount);
   TEST_ASSERT_EQUAL_INT(0, mock.fskReconfigureCount);
   TEST_ASSERT_EQUAL_INT(0, mock.winkeyApplyCount);
-  TEST_ASSERT_EQUAL_INT(0, mock.modeSelectCount);
 }
 
 void test_invalid_update_is_rejected_before_tx_or_storage_checks() {
@@ -193,7 +180,6 @@ void test_storage_failure_does_not_change_or_apply_live_config() {
   TEST_ASSERT_EQUAL_INT(0, mock.txApplyCount);
   TEST_ASSERT_EQUAL_INT(0, mock.fskReconfigureCount);
   TEST_ASSERT_EQUAL_INT(0, mock.winkeyApplyCount);
-  TEST_ASSERT_EQUAL_INT(0, mock.modeSelectCount);
 }
 
 void test_web_api_success_returns_saved_live_configuration() {

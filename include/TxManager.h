@@ -23,7 +23,8 @@
 //   - Morse/CwTimer, for CW (Source::Winkey only).
 // Exactly one of the two is ever active at a time -- the state machine's
 // existing single-`s_state` design already enforces "only one TX session at
-// a time regardless of source". RTTY uses FSK_PIN; CW has its own CW_KEY_PIN.
+// a time regardless of source". Both engines share KEY_DATA_PIN; TxManager
+// arms the external FSK/CW router (KeyRouter) for each session's source.
 //
 // PTT/PA lead-tail sequencing is a NON-BLOCKING state machine (checked once
 // per task iteration via millis()), not blocking delay()/waitDrainingSerial()
@@ -37,7 +38,7 @@ namespace TxManager {
 
 // Drives every safety-relevant output to its inactive level and configures
 // the hardware interlock inputs. Call as the very first operation in setup(),
-// before Serial, LittleFS, LCD, Ethernet, timers, or any boot splash. begin()
+// before Serial, LittleFS, MCP23017, TFT, Ethernet, timers, or any boot splash. begin()
 // calls it again defensively, so an omitted early call still fails safe once
 // TxManager itself is initialized.
 void prepareSafePins();

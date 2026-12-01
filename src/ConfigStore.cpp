@@ -3,7 +3,6 @@
 #include "FskTimer.h"
 #include "TciAfsk.h"
 #include "WinkeyEmulator.h"
-#include "ModeSelect.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -61,13 +60,11 @@ bool applyAndSave(JsonVariantConst in, JsonObject errors) {
   TxManager::applyConfig(s_cfg);
   FskTimer::reconfigure(s_cfg.baudRate, s_cfg.markHigh);
   TciAfsk::applyConfig(s_cfg);
-  // uart2Mode/cwSpeedWpm (2026-09-27, UART1/UART2 split): reconfiguring
-  // UART2's baud/framing and the MODE_SEL_PIN routing level are both
-  // apply-time actions gated by the same "not during an active TX" rule
-  // as everything else in this function -- see the design doc's
-  // "UART1/UART2 split" and MODE_SEL_PIN sections.
+  // UART2 baud/framing is an apply-time action gated by the same "not
+  // during an active TX" rule as everything else in this function. The
+  // FSK/CW keying router is NOT switched here: KeyRouter follows the source
+  // of each actual transmission (docs/tft-integration-plan.md, section 4).
   WinkeyEmulator::applyConfig(s_cfg);
-  ModeSelect::setActive(s_cfg.uart2Mode == Uart2Mode::Cw);
 
   xSemaphoreGive(s_mutex);
   return true;

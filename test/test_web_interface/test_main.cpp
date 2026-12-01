@@ -16,6 +16,7 @@
 #include "TxManager.h"
 #include "WebConfigApi.h"
 #include "WebInterface.h"
+#include "Version.h"
 
 EspMock ESP;
 ETHClass ETH;
@@ -303,7 +304,7 @@ void test_system_route_reports_firmware_network_and_diagnostics() {
   TEST_ASSERT_TRUE(server().dispatch("/api/system", HTTP_GET, request));
 
   JsonDocument body = responseJson(request);
-  TEST_ASSERT_EQUAL_STRING("EasyFSK-PLUS32 0.1.0-dev",
+  TEST_ASSERT_EQUAL_STRING(FW_VERSION,
                            body["firmware"].as<const char *>());
   TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:FF", body["mac"].as<const char *>());
   TEST_ASSERT_EQUAL_STRING("192.168.1.50", body["ip"].as<const char *>());

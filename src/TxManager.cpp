@@ -4,6 +4,8 @@
 #include "CwTimer.h"
 #include "TciAfsk.h"
 #include "StatusDisplay.h"
+#include "KeyRouter.h"
+#include "McpIo.h"
 #include "Pins.h"
 #include "TxHandoff.h"
 #include "TxSequencer.h"
@@ -94,6 +96,16 @@ inline TxHandoff::Engine engineOf(Source src) {
   return isCwSource(src) ? TxHandoff::Engine::Cw : TxHandoff::Engine::Fsk;
 }
 
+inline KeyRouter::Branch branchOf(Source src) {
+  return isCwSource(src) ? KeyRouter::Branch::Cw : KeyRouter::Branch::Fsk;
+}
+
+// RX LED on the MCP23017: a deferred, coalesced write -- this task never
+// waits on I2C for an indicator.
+inline void setRxIndicator(bool receiving) {
+  McpIo::setOutputDeferred(MCP_LED_RX, receiving);
+}
+
 inline TxSequencer::Timings currentTimings() {
   if (isCwSource(s_activeSource)) {
     return {0, s_cwLeadMs, s_cwTailMs, 0};
@@ -155,16 +167,12 @@ void forceStopImmediate() {
   s_tciSession = false;
   setPaOutput(false);
   setPttOutput(false);
-  digitalWrite(LED_RX_PIN, HIGH);
   FskTimer::setActive(false, false);
   CwTimer::setActive(false);
-  if (s_rtsSession) {
-    FskTimer::holdLow();
-  } else if (isCwSource(s_activeSource)) {
-    CwTimer::holdKeyUp();
-  } else {
-    FskTimer::holdSpace();
-  }
+  // KEY_DATA goes LOW directly inside disarm(); only then is KEY_EN cleared
+  // over I2C. A failed I2C write still leaves PTT, PA and KEY_DATA LOW.
+  KeyRouter::disarm();
+  setRxIndicator(true);
   s_sendBuffer.reset();
   s_cwBuffer.reset();
   FskTimer::resetForNewTx();
@@ -200,17 +208,42 @@ void beginTailSequence() {
   updateStatus();
 }
 
-void beginKeyUp(Source src, bool inhibitedNow) {
+// A session whose keying branch could not be prepared must not start
+// (integration plan, section 4). Its queued content is dropped so it cannot
+// key unexpectedly later; UART1 hosts get the usual end-of-TX prompt.
+void refuseSessionForRouting(Source src) {
+  KeyRouter::disarm();
+  if (isCwSource(src)) {
+    s_cwBuffer.reset();
+    s_tuneActive = false;
+  } else {
+    s_sendBuffer.reset();
+    Serial.write("\ncmd:\n");
+  }
+  Serial.println(F("Key router: MCP23017 not responding; TX refused"));
+  StatusDisplay::showStatus("KEY ERR");
+  updateStatus();
+}
+
+// Returns true when a session is active afterwards (newly started or
+// already running), false when the request was refused.
+bool beginKeyUp(Source src, bool inhibitedNow) {
   if (s_state != State::Idle) {
     // Redundant TX_ON/first-char-while-active -- ignored, matches the AVR
     // original's explicit guard (see loop()'s TX_ON handling). Also exactly
     // what lets WinkeyEmulator unconditionally call this before every
     // character without tracking its own session-open state.
-    return;
+    return true;
   }
   if (inhibitedNow) {
     StatusDisplay::showStatus("INHIBIT"); // mirrors setPTT()'s own inhibit refusal
-    return;
+    return false;
+  }
+  // Both generators are stopped while Idle, so the shared KEY_DATA line can
+  // change owner here: LOW, router off, select branch, router on.
+  if (!KeyRouter::arm(branchOf(src))) {
+    refuseSessionForRouting(src);
+    return false;
   }
   s_rtsSession = false;
   s_activeSource = src;
@@ -228,6 +261,7 @@ void beginKeyUp(Source src, bool inhibitedNow) {
   s_state = State::LeadPa;
   s_stateEnteredMs = millis();
   updateStatus();
+  return true;
 }
 
 void handleMessage(const TxMsg &msg, bool inhibitedNow) {
@@ -268,10 +302,15 @@ void handleMessage(const TxMsg &msg, bool inhibitedNow) {
       clearDeferredKeyUp();
       if (s_state != State::Idle) {
         if (s_state == State::Sending) {
+          // Stop the owner of KEY_DATA and return the line to its idle
+          // level at once, so an element/bit cut mid-way is not held for
+          // the whole PTT tail.
           if (isCwSource(s_activeSource)) {
             CwTimer::setActive(false);
+            CwTimer::holdKeyUp();
           } else if (!s_rtsSession) {
             FskTimer::setActive(false, false);
+            FskTimer::holdMark();
             TciAfsk::flushModulation();
           }
         }
@@ -295,7 +334,7 @@ void handleMessage(const TxMsg &msg, bool inhibitedNow) {
     // --- CW/Winkey path ---
     case TxMsg::Type::CwAppendChar:
       if (inhibitedNow) break;
-      beginKeyUp(Source::Winkey, inhibitedNow); // no-op if already active
+      if (!beginKeyUp(Source::Winkey, inhibitedNow)) break; // no-op if already active
       s_cwBuffer.addChar(msg.byte);
       break;
 
@@ -320,7 +359,7 @@ void handleMessage(const TxMsg &msg, bool inhibitedNow) {
       // also briefly engage PTT via the lead sequence before the tail
       // sequence drops it again; not worth the extra state to special-case
       // given how rare that pattern is in practice.
-      beginKeyUp(Source::Winkey, inhibitedNow);
+      if (!beginKeyUp(Source::Winkey, inhibitedNow)) break;
       s_cwBuffer.addSideEffect(msg.cwEffect, msg.byte);
       break;
 
@@ -354,12 +393,13 @@ void handleMessage(const TxMsg &msg, bool inhibitedNow) {
     case TxMsg::Type::CwTuneKey:
       if (msg.byte != 0) {
         if (inhibitedNow) break;
-        beginKeyUp(Source::Winkey, inhibitedNow); // no-op if already active
+        if (!beginKeyUp(Source::Winkey, inhibitedNow)) break; // no-op if already active
         s_tuneActive = true;
       } else {
         s_tuneActive = false;
         if (s_state == State::Sending && isCwSource(s_activeSource)) {
           CwTimer::setActive(false);
+          CwTimer::holdKeyUp(); // end the tune carrier now, not after the tail
           beginTailSequence();
         }
       }
@@ -485,6 +525,8 @@ void taskFn(void *) {
     bool rtsAsserted = (digitalRead(PTT_USB_RTS_PIN) == LOW);
     if (!inhibitedNow) {
       if (rtsAsserted && s_state == State::Idle) {
+        // RTS-only PTT adds no keying: KEY_DATA and both branches stay LOW.
+        KeyRouter::disarm();
         s_rtsSession = true;
         s_activeSource = Source::Rts;
         s_sendBuffer.endWhenBufferEmpty = false;
@@ -500,8 +542,15 @@ void taskFn(void *) {
         // un-suppresses processHalfBit(), which then runs the ordinary
         // buffer-drain / TX_END_FLAG logic on its own).
         s_rtsSession = false;
-        s_sendBuffer.endWhenBufferEmpty = true;
-        FskTimer::setActive(true, false);
+        if (KeyRouter::arm(KeyRouter::Branch::Fsk)) {
+          s_sendBuffer.endWhenBufferEmpty = true;
+          FskTimer::setActive(true, false);
+        } else {
+          s_sendBuffer.reset();
+          Serial.println(F("Key router: MCP23017 not responding; queued RTTY dropped"));
+          StatusDisplay::showStatus("KEY ERR");
+          beginTailSequence();
+        }
       }
     }
 
@@ -537,7 +586,7 @@ void taskFn(void *) {
                 Serial.println(F("TCI AFSK: radio unavailable; continuing direct FSK TX"));
               }
             }
-            digitalWrite(LED_RX_PIN, LOW);
+            setRxIndicator(false);
             StatusDisplay::refreshLine1(s_cfg.callsign, sourceLabel(s_activeSource), s_cfg.markHigh);
             s_state = transition.nextState;
             s_stateEnteredMs = nowMs;
@@ -616,7 +665,7 @@ void taskFn(void *) {
               s_tciSession = false;
             }
             setPttOutput(false);
-            digitalWrite(LED_RX_PIN, HIGH);
+            setRxIndicator(true);
             if (s_rtsSession) {
               FskTimer::holdLow();
             } else if (isCwSource(s_activeSource)) {
@@ -636,6 +685,9 @@ void taskFn(void *) {
               TxSequencer::poll(s_state, nowMs, s_stateEnteredMs, currentTimings());
           if (transition.event == TxSequencer::Event::ReleasePa) {
             setPaOutput(false);
+            // Session over: KEY_DATA LOW and branch disabled. A following
+            // session re-arms its own branch in beginKeyUp().
+            KeyRouter::disarm();
             bool stillInhibited = (digitalRead(CPU_INH_PIN) == LOW);
             StatusDisplay::showStatus(stillInhibited ? "INHIBIT" : "RX");
             StatusDisplay::resetTxLine();
@@ -703,12 +755,12 @@ void prepareSafePins() {
   // pulse as the GPIO switches from reset input mode to output mode.
   setPttOutput(false);
   setPaOutput(false);
-  digitalWrite(CW_KEY_PIN, LOW);
-  digitalWrite(LED_RX_PIN, HIGH);
+  digitalWrite(KEY_DATA_PIN, LOW);
   pinMode(PTT_PIN, OUTPUT);
   pinMode(PTT_PA_PIN, OUTPUT);
-  pinMode(CW_KEY_PIN, OUTPUT);
-  pinMode(LED_RX_PIN, OUTPUT);
+  pinMode(KEY_DATA_PIN, OUTPUT);
+  // KEY_SEL/KEY_EN (MCP23017) are held off by external pull-downs until
+  // McpIo/KeyRouter initialize them; the RX LED moved to the MCP as well.
 
   // GPIO35/GPIO39 are input-only and have no internal pull resistors.
   // External pull-ups are mandatory on both active-LOW inputs.

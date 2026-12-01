@@ -24,7 +24,8 @@
 #include "TxManager.h"
 #include "SerialControl.h"
 #include "WinkeyEmulator.h"
-#include "ModeSelect.h"
+#include "McpIo.h"
+#include "KeyRouter.h"
 #include "StatusDisplay.h"
 #include "WebInterface.h"
 
@@ -49,10 +50,10 @@ void onEthEvent(WiFiEvent_t event) {
 } // namespace
 
 void setup() {
-  // Safety first, matching the AVR reference firmware: PTT/PA and the CW key
-  // output must be inactive before Serial, flash, LCD splash, Ethernet, or
-  // timer setup can delay startup. External PTT pull-downs and the GPIO12
-  // strap's reset LOW level must also cover the ROM bootloader window.
+  // Safety first, matching the AVR reference firmware: PTT/PA and the shared
+  // KEY_DATA output must be inactive before Serial, flash, I2C, the TFT,
+  // Ethernet, or timer setup can delay startup. External PTT pull-downs and
+  // the KEY_EN pull-down must also cover the ROM bootloader window.
   TxManager::prepareSafePins();
 
   Serial.begin(9600); // matches the AVR original's serialSpeed, 8-N-1
@@ -64,6 +65,12 @@ void setup() {
   ConfigStore::begin();
   Config cfg = ConfigStore::get();
 
+  // Start order from docs/tft-integration-plan.md: outputs LOW (above) ->
+  // MCP23017 with KEY_EN = 0 -> TFT reset/init (display task) -> normal
+  // operation. A missing MCP leaves the router disabled and TX refused; a
+  // display or I/O failure never asserts PTT or keying.
+  McpIo::begin();
+  KeyRouter::begin();
   StatusDisplay::begin();
   StatusDisplay::showSplash(cfg.callsign, FW_VERSION, cfg.pttLeadMs, cfg.pttTailMs);
 
@@ -84,8 +91,6 @@ void setup() {
   FskTimer::begin(cfg.baudRate, cfg.markHigh);
   CwTimer::begin();
   TciAfsk::begin(cfg);
-  ModeSelect::begin();
-  ModeSelect::setActive(cfg.uart2Mode == Uart2Mode::Cw);
   TxManager::begin(cfg);
   SerialControl::begin();
   WinkeyEmulator::begin(cfg); // owns UART2 -- see the design doc's "UART1/UART2 split"
