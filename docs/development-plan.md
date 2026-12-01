@@ -5,8 +5,16 @@ future work can continue without reconstructing the plan from conversation.
 
 ## Current state
 
-- The project is an integration prototype and has not yet been verified on
-  target hardware.
+- The main application remains an integration prototype without completed
+  timing tests. A standalone ST7789 demo has been uploaded and visually
+  confirmed on a 16MB Impero32: 320x240, SPI 4MHz / mode 3, inversion off.
+- The latest agreed hardware migration is in
+  [tft-integration-plan.md](tft-integration-plan.md): remove the nine-LED bar,
+  put encoder/reset on MCP, and route a shared GPIO5 to FSK/CW branches.
+  Its implementation steps and acceptance tests precede optional DSP work.
+- Current main-build blocker observed during TFT work: `AdcMonitor.cpp`
+  calls `adc_digi_controller_config`, while the installed core declares
+  `adc_digi_controller_configure`. Fix and recheck before integration.
 - The architecture is split into input/control, `TxManager`, Baudot/Morse
   generation, and ISR-driven FSK/CW output.
 - `ModeSelect` is still a software-only stub until the MCP23017 driver exists.
@@ -138,11 +146,13 @@ CW speed, the Winkey XOFF/BUSY bits during lead-in and while CW waits, and the
 `liveLcdText` setting being ignored.
 
 Completion criterion: both UART2 modes pass host and timing tests, and the
-physical routing output always agrees with the selected mode.
+physical routing output agrees with the actual transmitting source under
+the new shared-key plan, independently of the UART2 protocol configuration.
 
 ### 6. Optional hardware and DSP features
 
-- MCP23017 LEDs and bargraph.
+- MCP23017 control and retained indicator LEDs; the physical LED bar is
+  removed by the 2026-11-30 agreement and replaced by TFT indication.
 - Encoder and digital potentiometer control.
 - Tuning indicator and waterfall.
 - RTTY receive decoder.

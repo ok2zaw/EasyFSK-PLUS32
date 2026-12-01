@@ -1,5 +1,17 @@
 # EasyFSK-PLUS → ESP32 (Impero32) port — running design decisions
 
+## Latest hardware agreement — 2026-11-30
+
+The [TFT/MCP/shared-key integration plan](tft-integration-plan.md) records
+the latest target wiring. It supersedes earlier plans below for the physical
+nine-LED bargraph, direct GPIO2/14 encoder inputs and separate GPIO12 CW
+output: the bar is removed, the encoder and TFT reset move to MCP23017,
+and FSK/CW share GPIO5 with external routing. Two PTT outputs remain direct.
+Recommended MCP allocation is 10 used / 6 spare, including a new key-enable
+line. The main application has not been migrated: Pins.h describes its
+current wiring. Historical sections below retain the earlier rationale;
+they do not override this dated target plan.
+
 Source firmware: https://github.com/ok2zaw/EasyFSK-PLUS (`src/TinyFSK_ZAW_01.cpp`,
 Arduino Nano/ATmega328). Goal: port to ESP32 keeping the same (or better)
 FSK/PTT bit-timing discipline, and add wired LAN.

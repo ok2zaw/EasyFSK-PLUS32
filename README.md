@@ -25,11 +25,16 @@ See [`docs/design-decisions.md`](docs/design-decisions.md) for the full,
 running design log — including several **planned features not yet
 implemented in this code** (RTTY tuning indicator + spectrum waterfall,
 signal-quality meter, RX/TX audio level digipot trim via the rotary
-encoder, a 9-LED tuning bargraph, and an RTTY receive decoder). UART2 and
+encoder, and an RTTY receive decoder). UART2 and
 the initial Winkey/CW engine are implemented, but the physical MCP23017
-`MODE_SEL_PIN` remains a stub. The encoder's GPIO assignment is confirmed
-below, but encoder handling and the RX LED migration to MCP23017 are not
-implemented yet.
+`MODE_SEL_PIN` remains a stub. A separate TFT demo is hardware-verified;
+its synthetic FFT and RX/TX text are not yet connected to the main app.
+
+The agreed [TFT/MCP/shared-key integration plan](docs/tft-integration-plan.md)
+removes the physical nine-LED bar, moves the encoder and TFT reset to MCP,
+and shares GPIO5 between externally routed FSK/CW outputs. The GPIO table
+below and `Pins.h` still describe the current main application, before this
+migration. The plan includes the new J1/MCP allocation and bench criteria.
 
 ## Hardware
 
@@ -49,7 +54,7 @@ implemented yet.
 | `PTT_PIN` | 16 | Main relay PTT, safety-critical, defaults LOW |
 | `PTT_PA_PIN` | 13 | PA/amp-stage PTT, safety-critical, defaults LOW |
 | `CPU_INH_PIN` | 35 | Hardware inhibit input (active LOW, **mandatory external pull-up**) |
-| Encoder A / B (`ENC_A_PIN` / `ENC_B_PIN`) | 2 / 14 | Confirmed hardware assignment; encoder firmware not implemented. GPIO2 is still used by the RX LED in the current firmware until that LED moves to the MCP23017. |
+| Encoder A / B (`ENC_A_PIN` / `ENC_B_PIN`) | 2 / 14 | Legacy definitions; encoder firmware not implemented. The new target moves A/B to MCP and uses these GPIOs for TFT. GPIO2 still drives the current firmware's RX LED. |
 | `LED_RX_PIN` | 2 (current firmware) | RX indicator; confirmed hardware plan moves it to the MCP23017 before GPIO2 is used by the encoder |
 | `PTT_USB_RTS_PIN` | 39 | External hardware PTT-request input (active LOW, **mandatory external pull-up**) |
 | UART2 TX / RX | 15 / 36 | FSK2 at 9600/8-N-1 or Winkey CW at 1200/8-N-2; RX is input-only |
@@ -103,6 +108,11 @@ The build environment is pinned in `platformio.ini`: PlatformIO Espressif32
 7.1.3 with Arduino-ESP32 2.0.17 and exact library versions. The current verified
 release build uses 45,904 bytes of RAM (14.0%) and 971,821 bytes of its
 1,966,080-byte application slot (49.4%). Hardware testing is still required.
+
+Standalone ST7789 TFT wiring, synthetic FFT spectrum/waterfall demo,
+dark/light themes, RX/TX text line and serial commands:
+[`docs/tft-test.md`](docs/tft-test.md) (`pio run -e impero32_tft_test`).
+This uses temporary wiring in place of I2C/UART2/encoder connections.
 
 ## Configuration
 

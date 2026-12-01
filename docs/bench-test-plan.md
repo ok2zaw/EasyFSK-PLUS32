@@ -1,5 +1,10 @@
 # Minimum RTTY bench-test plan
 
+This checklist applies to the current main-firmware pin assignment.
+The [TFT/MCP/shared-key plan](tft-integration-plan.md) defines additional
+acceptance tests for the new hardware; its GPIO5 routing and GPIO12 TFT
+assignment are not implemented in this checklist's firmware yet.
+
 Run these checks before connecting a transceiver or amplifier. Use a logic
 analyser or oscilloscope and external pull resistors matching the hardware
 notes in `README.md` and `include/Pins.h`.
