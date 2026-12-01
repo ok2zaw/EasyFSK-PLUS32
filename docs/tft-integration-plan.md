@@ -237,7 +237,7 @@ bring-up prostředí; nepřepsat jeho provizorní piny bez označení verze.
 | 4 | Kód hotový (`KeyRouter`, sdílený `KEY_DATA_PIN`), čekají měření analyzátorem |
 | 2 | Na desce ověřeno 1. 12. 2026 se zapojením z dema (`impero32_tft_legacy`, s Ethernetem); cílové piny čekají |
 | 5 | Na desce ověřeno (legacy zapojení): rozložení z dema, stav, zdroj TX, polarita, úroveň IN s CLIP, rychlost podle módu, TX text, IP |
-| 6 | Částečně: spektrum a vodopád z ADC na TFT (1024 bodů, 10 kHz), RTTY dekodér (`RttyDemod`/`RxDecoder`) s RX textem a ukazatelem TUNE; spektrum ve webu a CW dekodér chybí; dekodér čeká na zkoušku se skutečným signálem |
+| 6 | Částečně: spektrum a vodopád z ADC na TFT (1024 bodů, 10 kHz), RTTY dekodér (`RttyDemod`/`RxDecoder`) s RX textem a ukazatelem TUNE; dekodér ověřen na desce se skutečným RTTY signálem 1. 12. 2026; spektrum ve webu a CW dekodér chybí |
 | 7 | Nezahájeno |
 
 Odchylky a doplnění proti textu plánu:
@@ -259,6 +259,8 @@ amplitud, rámec 5N1.5 se start/stop kontrolou, Baudot s USOS. Šumová brána
 porovnává výkon tónů se dvěma referenčními filtry o shift níž a výš.
 Simulace (10 kHz, 45,45 Bd): bez chyb do přibližně 10 dB SNR v pásmu
 3 kHz, rozladění do ±40 Hz; 60 s samotného šumu bez falešného znaku.
+Na desce: úloha displeje se musí v každém průchodu uspat, jinak souvislý
+proud RX znaků vyhladoví IDLE0 a watchdog ESP restartuje (opraveno).
 Polarita příjmu je pevná (Mark = 2125 Hz, nižší tón); přepínač REV zatím
 chybí.
 
