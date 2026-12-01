@@ -237,7 +237,7 @@ bring-up prostředí; nepřepsat jeho provizorní piny bez označení verze.
 | 4 | Kód hotový (`KeyRouter`, sdílený `KEY_DATA_PIN`), čekají měření analyzátorem |
 | 2 | Na desce ověřeno 1. 12. 2026 se zapojením z dema (`impero32_tft_legacy`, s Ethernetem); cílové piny čekají |
 | 5 | Na desce ověřeno (legacy zapojení): rozložení z dema, stav, zdroj TX, polarita, úroveň IN s CLIP, rychlost podle módu, TX text, IP |
-| 6 | Částečně: spektrum a vodopád z ADC na TFT (1024 bodů, 10 kHz), RTTY dekodér (`RttyDemod`/`RxDecoder`) s RX textem a ukazatelem TUNE; dekodér ověřen na desce se skutečným RTTY signálem 1. 12. 2026; web zobrazuje stejné spektrum, vodopád, ladění a RX text (WebSocket `spectrum`/`rx`); CW dekodér chybí |
+| 6 | Částečně: spektrum a vodopád z ADC na TFT (1024 bodů, 10 kHz), RTTY dekodér (`RttyDemod`/`RxDecoder`) s RX textem a ukazatelem TUNE; dekodér ověřen na desce se skutečným RTTY signálem 1. 12. 2026; web zobrazuje stejné spektrum, vodopád, ladění a RX text (WebSocket `spectrum`/`rx`); CW dekodér (`CwDemod`) hotový a otestovaný na počítači, na desce zatím nevyzkoušený |
 | 7 | Nezahájeno |
 
 Odchylky a doplnění proti textu plánu:
@@ -261,8 +261,17 @@ Simulace (10 kHz, 45,45 Bd): bez chyb do přibližně 10 dB SNR v pásmu
 3 kHz, rozladění do ±40 Hz; 60 s samotného šumu bez falešného znaku.
 Na desce: úloha displeje se musí v každém průchodu uspat, jinak souvislý
 proud RX znaků vyhladoví IDLE0 a watchdog ESP restartuje (opraveno).
-Polarita příjmu je pevná (Mark = 2125 Hz, nižší tón); přepínač REV zatím
-chybí.
+Polarita příjmu se přepíná nastavením `rxReverse` (REV).
+
+CW dekodér (`CwDemod`, nativní test `test_cw_demod`): tón na `cwPitchHz`
+(výchozí 700 Hz, nastavení i v záložce CW webu) smíchaný do základního
+pásma, okno 8 ms, obálka po 1 ms vyhlazená podle rychlosti, adaptivní práh
+s hysterezí a potlačením zákmitů. Hranice tečka/čárka z posledních 12 značek,
+takže se chytí i na mnohem rychlejší nebo pomalejší stanici než počáteční
+odhad (`cwSpeedWpm`). Simulace: bez chyb při 15–25 WPM až po šum stejně
+silný jako signál v celém pásmu 5 kHz, při 35 WPM od odhadu 20 WPM chybný
+nejvýš první znak, rozladění ±60 Hz, 5 min samotného šumu nejvýš 1 falešný
+znak. TFT ukazuje v CW přijímanou rychlost a ladění podle špičky tónu.
 
 Zjištění z desky (1. 12. 2026):
 

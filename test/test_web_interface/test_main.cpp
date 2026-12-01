@@ -431,6 +431,7 @@ void test_rx_spectrum_and_text_are_pushed_to_connected_clients() {
   TEST_ASSERT_EQUAL_UINT32(RxFeed::SPECTRUM_BINS, spectrum["bins"].size());
   TEST_ASSERT_EQUAL_UINT8(250, spectrum["bins"][RxFeed::SPECTRUM_BINS - 1].as<uint8_t>());
   TEST_ASSERT_EQUAL_STRING("CQ DE OK2ZAW", rx["text"].as<const char *>());
+  TEST_ASSERT_EQUAL_STRING("rtty", rx["mode"].as<const char *>());
 }
 
 void test_rx_feed_is_not_sent_without_clients() {

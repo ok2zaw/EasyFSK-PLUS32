@@ -287,16 +287,17 @@ float peakOffset(float hz, float &power) {
   return (best + delta) * binHz - hz;
 }
 
-// RTTY tuning error from the latest FFT, only while the decoder squelch is
-// open (otherwise noise peaks would be measured).
+// Tuning error from the latest FFT (RTTY: mark and space peaks, CW: the
+// pitch peak), only while the decoder squelch is open (otherwise noise
+// peaks would be measured).
 void updateTuning() {
-  if (s_scene.cw || !RxDecoder::active() || !RxDecoder::signalPresent()) {
+  if (!RxDecoder::active() || !RxDecoder::signalPresent()) {
     s_tuneValid = false;
     return;
   }
   float markPower = 0, spacePower = 0;
   const float markOffset = peakOffset(s_scene.mark, markPower);
-  const float spaceOffset = peakOffset(s_scene.space, spacePower);
+  const float spaceOffset = s_scene.cw ? 0 : peakOffset(s_scene.space, spacePower);
   const float sum = markPower + spacePower;
   if (sum <= 0) return;
   const float offset = (markOffset * markPower + spaceOffset * spacePower) / sum;
@@ -427,7 +428,18 @@ void drawHeader(uint32_t now) {
     snprintf(label, sizeof(label), "S %4d", static_cast<int>(s_scene.space));
     text(60, 30, kTheme.space, label);
   }
-  snprintf(label, sizeof(label), "%-17s", s_speed);
+  if (s_scene.cw) {
+    // TX speed from the config, RX speed estimated by the CW decoder.
+    const unsigned rx = static_cast<unsigned>(lroundf(RxDecoder::wpm()));
+    if (RxDecoder::signalPresent() && rx > 0) {
+      snprintf(label, sizeof(label), "%s RX %u WPM      ", s_speed, rx);
+    } else {
+      snprintf(label, sizeof(label), "%s WPM            ", s_speed);
+    }
+    label[17] = '\0';
+  } else {
+    snprintf(label, sizeof(label), "%-17s", s_speed);
+  }
   text(112, 30, kTheme.text, label);
   const bool clip = static_cast<int32_t>(s_clipUntilMs - now) > 0;
   text(243, 30, clip ? C_CLIP : kTheme.muted, "IN");
@@ -451,7 +463,7 @@ void drawHeader(uint32_t now) {
     snprintf(label, sizeof(label), "BUF %3u",
              static_cast<unsigned>(s_pending > 999 ? 999 : s_pending));
     text(124, 44, s_pending ? kTheme.text : kTheme.muted, label);
-  } else if (!s_scene.cw) {
+  } else {
     const int error = static_cast<int>(lroundf(s_tuneHz));
     if (s_tuneValid) {
       snprintf(label, sizeof(label), "TUNE %+4d Hz", error);
@@ -481,7 +493,7 @@ void drawFooter() {
   s_tft.print(s_showingTx ? "TX" : "RX");
   s_tft.setTextColor(kTheme.muted, kTheme.panel);
   s_tft.setCursor(6, 228);
-  // RX: SIG while the decoder squelch is open, -- without an RTTY decoder.
+  // RX: SIG while the decoder squelch is open, -- without a decoder.
   s_tft.print(s_showingTx ? "   "
                           : (!RxDecoder::active() ? "-- " : (RxDecoder::signalPresent() ? "SIG" : "   ")));
   char padded[kTextColumns + 1];
@@ -581,6 +593,7 @@ void publishFrame() {
   f.signal = RxDecoder::signalPresent();
   f.quality = RxDecoder::quality();
   f.framingErrors = RxDecoder::framingErrors();
+  f.rxWpm = static_cast<uint8_t>(lroundf(RxDecoder::wpm()));
   f.tuneValid = s_tuneValid;
   f.tuneHz = static_cast<int16_t>(lroundf(s_tuneHz));
   static_assert(RxFeed::SPECTRUM_BINS == kBins, "web and TFT use the same bins");
@@ -632,11 +645,11 @@ void pollConfig() {
   Scene scene;
   scene.cw = cfg.rxMonitorMode == RxMonitorMode::Cw;
   if (scene.cw) {
-    scene.mark = 700; // CW pitch guide
+    scene.mark = cfg.cwPitchHz; // CW pitch guide
     scene.space = 0;
-    scene.low = 400;
-    scene.high = 1200;
-    snprintf(s_speed, sizeof(s_speed), "%u WPM", static_cast<unsigned>(cfg.cwSpeedWpm));
+    scene.low = scene.mark - 400 < 100 ? 100 : scene.mark - 400;
+    scene.high = scene.low + 800;
+    snprintf(s_speed, sizeof(s_speed), "TX %u", static_cast<unsigned>(cfg.cwSpeedWpm));
   } else {
     scene.mark = cfg.tci.markHz;
     scene.space = cfg.tci.spaceHz;

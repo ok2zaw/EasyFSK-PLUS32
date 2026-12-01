@@ -27,6 +27,7 @@ struct Spectrum {
   bool signal = false;       // decoder squelch open
   float quality = 0;         // tone/reference power ratio (1 = noise)
   uint32_t framingErrors = 0;
+  uint8_t rxWpm = 0;         // CW: decoder speed estimate, 0 otherwise
   bool tuneValid = false;
   int16_t tuneHz = 0;        // RTTY tuning error
   uint8_t level[SPECTRUM_BINS] = {}; // 0..255 = -60..0 dBFS

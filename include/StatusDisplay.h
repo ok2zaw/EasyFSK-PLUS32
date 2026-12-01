@@ -22,15 +22,16 @@
 // Screen (landscape 320x240), design of the standalone TFT demo:
 //   header    "EasyFSK PLUS", RTTY|CW / RX|TX, status badge RX/TX/INHIBIT/KEY ERR
 //   row 2     Mark/Space tones (RTTY) or CW pitch, speed by mode (baud and
-//             shift, or WPM), RX input level bar (red while clipping)
-//   row 3     RX: RTTY tuning error (TUNE +/-Hz, from FFT peaks while the
-//             decoder squelch is open); TX: source, polarity, pending
+//             shift, or TX WPM plus the decoded RX WPM), RX input level bar
+//             (red while clipping)
+//   row 3     RX: tuning error (TUNE +/-Hz, from the FFT mark/space or CW
+//             pitch peak while the decoder squelch is open); TX: source, polarity, pending
 //             buffer; IP address or NO AUDIO on the right
 //   spectrum  real 1024-point FFT of the GPIO34 RX audio (10 kHz, 9.77 Hz
 //             bins) with tuning guides; the scene follows rxMonitorMode
 //   waterfall 60 rows with dashed tuning guides
-//   text      TX characters while transmitting (+5 s), else RTTY text
-//             decoded by RxDecoder (SIG = squelch open)
+//   text      TX characters while transmitting (+5 s), else RTTY or CW
+//             text decoded by RxDecoder (SIG = squelch open)
 // ---------------------------------------------------------------------------
 
 namespace StatusDisplay {

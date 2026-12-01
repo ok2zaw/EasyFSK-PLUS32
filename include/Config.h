@@ -20,6 +20,8 @@ constexpr uint8_t HOSTNAME_MAX_LEN = 31;
 constexpr uint8_t IP_STR_MAX_LEN = 15; // "255.255.255.255"
 constexpr uint8_t CW_SPEED_MIN_WPM = 5;  // matches Winkey's own speed range
 constexpr uint8_t CW_SPEED_MAX_WPM = 99;
+constexpr uint16_t CW_PITCH_MIN_HZ = 300;
+constexpr uint16_t CW_PITCH_MAX_HZ = 1200;
 constexpr uint8_t TCI_HOST_MAX_LEN = 15;
 constexpr uint16_t TCI_PORT_MIN = 1;
 constexpr uint16_t TCI_PORT_MAX = 65535;
@@ -92,6 +94,8 @@ struct Config {
   // RTTY receive polarity: false = mark is the configured mark tone
   // (tci.markHz, normally the lower 2125 Hz); true = tones swapped (REV).
   bool rxReverse = false;
+  // CW receive pitch: decoder tone, TFT/web tuning guide.
+  uint16_t cwPitchHz = 700;
   // Power-on/default CW speed: loaded into the CW engine at boot and
   // whenever this stored value itself changes. The Winkey host's speed
   // command (0x02) changes only the RUNNING speed and is never written back

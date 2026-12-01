@@ -103,6 +103,7 @@ void configToJson(const Config &cfg, JsonObject out) {
   out["uart2Mode"] = (cfg.uart2Mode == Uart2Mode::Cw) ? "cw" : "fsk2";
   out["rxMonitorMode"] = (cfg.rxMonitorMode == RxMonitorMode::Cw) ? "cw" : "rtty";
   out["rxReverse"] = cfg.rxReverse;
+  out["cwPitchHz"] = cfg.cwPitchHz;
   out["cwSpeedWpm"] = cfg.cwSpeedWpm;
 
   JsonObject net = out["network"].to<JsonObject>();
@@ -279,6 +280,17 @@ static bool configMerge(JsonVariantConst in, Config &out, JsonObject errors,
         errors["cwSpeedWpm"] = "must be 5-99";
         ok = false;
       }
+    }
+  }
+
+  JsonVariantConst cwPitchHz = in["cwPitchHz"];
+  if (!cwPitchHz.isNull()) {
+    const long v = cwPitchHz.is<long>() ? cwPitchHz.as<long>() : -1;
+    if (v >= CfgLimits::CW_PITCH_MIN_HZ && v <= CfgLimits::CW_PITCH_MAX_HZ) {
+      result.cwPitchHz = static_cast<uint16_t>(v);
+    } else {
+      errors["cwPitchHz"] = "must be an integer from 300-1200";
+      ok = false;
     }
   }
 

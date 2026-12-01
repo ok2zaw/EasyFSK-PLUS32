@@ -3,6 +3,7 @@
 #include "AdcMonitor.h"
 #include "Config.h"
 #include "ConfigStore.h"
+#include "CwDemod.h"
 #include "RttyDemod.h"
 #include "RxFeed.h"
 #include "StatusDisplay.h"
@@ -21,21 +22,27 @@ constexpr uint32_t PERIOD_MS = 20;
 constexpr uint32_t CONFIG_POLL_MS = 1000;
 
 struct Params {
-  bool rtty = false;
+  bool cw = false;
   float baud = 0;
   float markHz = 0;
   float spaceHz = 0;
   bool reverse = false;
+  float pitchHz = 0;
+  float cwWpm = 0;
   bool operator==(const Params &o) const {
-    return rtty == o.rtty && baud == o.baud && markHz == o.markHz && spaceHz == o.spaceHz &&
-           reverse == o.reverse;
+    return cw == o.cw && baud == o.baud && markHz == o.markHz && spaceHz == o.spaceHz &&
+           reverse == o.reverse && pitchHz == o.pitchHz && cwWpm == o.cwWpm;
   }
 };
 
-RttyDemod s_demod; // ~8 KB of filter history: static, not on the task stack
+// Filter histories (~8 KB RTTY, ~1 KB CW): static, not on the task stack.
+RttyDemod s_rtty;
+CwDemod s_cw;
 uint16_t s_block[BLOCK];
 Params s_params;
 volatile bool s_active = false;
+volatile bool s_isCw = false;
+volatile float s_wpm = 0;
 volatile bool s_signal = false;
 volatile float s_quality = 0;
 volatile uint32_t s_chars = 0;
@@ -44,19 +51,27 @@ volatile uint32_t s_lost = 0;
 void applyConfig(bool force) {
   const Config cfg = ConfigStore::get();
   Params p;
-  p.rtty = cfg.rxMonitorMode == RxMonitorMode::Rtty;
+  p.cw = cfg.rxMonitorMode == RxMonitorMode::Cw;
   p.baud = cfg.baudRate;
   p.markHz = cfg.tci.markHz;
   p.spaceHz = cfg.tci.spaceHz;
   p.reverse = cfg.rxReverse;
+  p.pitchHz = cfg.cwPitchHz;
+  p.cwWpm = cfg.cwSpeedWpm; // initial guess; the decoder follows the sender
   if (!force && p == s_params) return;
   s_params = p;
-  const bool ok = p.rtty && s_demod.configure(AdcMonitor::AUDIO_TAP_RATE_HZ, p.baud,
-                                               p.markHz, p.spaceHz, p.reverse);
-  if (p.rtty && !ok) {
-    Serial.printf("RX decoder: unusable RTTY settings (%.2f Bd, %.0f/%.0f Hz)\n", p.baud,
-                  p.markHz, p.spaceHz);
+  bool ok;
+  if (p.cw) {
+    ok = s_cw.configure(AdcMonitor::AUDIO_TAP_RATE_HZ, p.pitchHz, p.cwWpm);
+    if (!ok) Serial.printf("RX decoder: unusable CW pitch %.0f Hz\n", p.pitchHz);
+  } else {
+    ok = s_rtty.configure(AdcMonitor::AUDIO_TAP_RATE_HZ, p.baud, p.markHz, p.spaceHz, p.reverse);
+    if (!ok) {
+      Serial.printf("RX decoder: unusable RTTY settings (%.2f Bd, %.0f/%.0f Hz)\n", p.baud,
+                    p.markHz, p.spaceHz);
+    }
   }
+  s_isCw = p.cw;
   s_active = ok;
   s_signal = false;
 }
@@ -80,20 +95,24 @@ void decoderTask(void *) {
       // Our own transmission would only be echoed: decode (to keep the
       // demodulator in step) but do not display.
       const bool transmitting = TxManager::getStatus().txActive;
+      const bool cw = s_isCw;
       for (uint16_t i = 0; i < n; ++i) {
         char c;
-        if (s_demod.process(s_block[i], c) && !transmitting) {
+        const bool got = cw ? s_cw.process(s_block[i], c) : s_rtty.process(s_block[i], c);
+        if (got && !transmitting) {
           StatusDisplay::appendRxChar(static_cast<uint8_t>(c));
           RxFeed::appendRxText(c);
           s_chars++;
         }
       }
-      s_signal = s_demod.signalPresent();
-      s_quality = s_demod.quality();
+      s_signal = cw ? s_cw.signalPresent() : s_rtty.signalPresent();
+      s_quality = cw ? s_cw.quality() : s_rtty.quality();
+      s_wpm = cw ? s_cw.wpm() : 0;
     }
     if (lost != 0) {
       s_lost += lost;
-      s_demod.reset(); // timing lost; resynchronize on the next start bit
+      // Timing lost; resynchronize. (Text in progress is dropped.)
+      if (s_isCw) s_cw.reset(); else s_rtty.reset();
     }
   }
 }
@@ -110,6 +129,8 @@ bool active() { return s_active; }
 bool signalPresent() { return s_active && s_signal; }
 float quality() { return s_quality; }
 uint32_t decodedChars() { return s_chars; }
-uint32_t framingErrors() { return s_demod.framingErrors(); }
+uint32_t framingErrors() { return s_isCw ? 0 : s_rtty.framingErrors(); }
+bool cwMode() { return s_isCw; }
+float wpm() { return s_wpm; }
 
 } // namespace RxDecoder

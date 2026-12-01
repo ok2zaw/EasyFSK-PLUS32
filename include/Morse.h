@@ -159,4 +159,8 @@ private:
 // not looked up here.
 const char *lookupPattern(uint8_t asciiByte);
 
+// Reverse lookup for the receive decoder: ".-" style pattern -> uppercase
+// ASCII, or 0 if the pattern is not in the table.
+char decodePattern(const char *pattern);
+
 } // namespace Morse

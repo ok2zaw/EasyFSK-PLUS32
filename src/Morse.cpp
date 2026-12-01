@@ -1,5 +1,7 @@
 #include "Morse.h"
 
+#include <string.h>
+
 namespace Morse {
 
 namespace {
@@ -40,6 +42,14 @@ const char *lookupPattern(uint8_t asciiByte) {
     if (e.ascii == c) return e.pattern;
   }
   return nullptr; // unsupported byte -- caller skips it
+}
+
+char decodePattern(const char *pattern) {
+  if (pattern == nullptr || pattern[0] == '\0') return 0;
+  for (const auto &e : kTable) {
+    if (strcmp(e.pattern, pattern) == 0) return e.ascii;
+  }
+  return 0;
 }
 
 // --- CwBuffer ----------------------------------------------------------------

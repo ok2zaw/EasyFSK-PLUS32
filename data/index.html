@@ -219,15 +219,6 @@
   }
   .decoder-char-weak { color: #eab308; }
   .decoder-char-bad { color: #f87171; }
-  .cw-placeholder {
-    min-height: 285px; display: grid; place-items: center; padding: 1.5rem;
-    color: #8f9db8; text-align: center; font-size: .9rem;
-  }
-  .cw-tune-leds { display: flex; align-items: center; gap: .5rem; margin-top: .8rem; }
-  .cw-tune-led {
-    flex: 1; height: .65rem; border-radius: 999px; background: #332e5c;
-  }
-  .cw-tune-led.center { background: var(--accent); box-shadow: 0 0 9px rgba(219,164,28,.6); }
   @media (max-width: 780px) {
     .monitor-grid { grid-template-columns: 1fr; }
     .monitor-canvas { height: 250px; }
@@ -399,20 +390,20 @@
       <div class="rtty-toolbar">
         <div class="rtty-titleline">
           <h2>CW monitor</h2>
-          <span class="preview-badge">Receive decoder unavailable</span>
+          <span class="preview-badge" id="cwDataBadge">● Waiting for audio</span>
         </div>
       </div>
 
       <div class="row">
         <div class="field">
           <label for="cwPitchHz">CW pitch (Hz)</label>
-          <input type="number" id="cwPitchHz" min="300" max="1200" step="10" value="600">
-          <div class="hint">Saved in this browser. Firmware decoding and pitch tracking are not implemented yet.</div>
+          <input type="number" id="cwPitchHz" min="300" max="1200" step="10" value="700">
+          <div class="hint">Saved in the device configuration: decoder tone and the tuning guide on the TFT and here.</div>
         </div>
         <div class="field">
-          <label>Estimated speed</label>
-          <div class="livetext" style="margin-top:0;">— WPM · decoder not active</div>
-          <div class="hint">Automatic speed synchronization will be available with the CW decoder.</div>
+          <label>Received speed</label>
+          <div class="livetext" style="margin-top:0;" id="cwRxWpm">— WPM · no signal</div>
+          <div class="hint">Estimated by the decoder from the received dits and dahs; it follows the sender automatically. Squelch and tuning: <span id="cwSquelch">—</span>.</div>
         </div>
       </div>
 
@@ -440,29 +431,17 @@
       <div class="monitor-grid">
         <article class="monitor-panel">
           <div class="monitor-head">
-            <h3>Tuning reference</h3>
-            <span id="cwPitchReadout">600 Hz · center</span>
+            <h3>CW spectrum</h3>
+            <span id="cwPitchReadout">700 Hz · pitch guide</span>
           </div>
-          <div class="cw-placeholder">
-            <div>
-              <div>The center marker represents the selected CW pitch.</div>
-              <div class="cw-tune-leds" aria-label="Nine-position tuning reference">
-                <span class="cw-tune-led"></span><span class="cw-tune-led"></span>
-                <span class="cw-tune-led"></span><span class="cw-tune-led"></span>
-                <span class="cw-tune-led center"></span>
-                <span class="cw-tune-led"></span><span class="cw-tune-led"></span>
-                <span class="cw-tune-led"></span><span class="cw-tune-led"></span>
-              </div>
-              <div class="hint">Live tuning indication is not available until receive DSP is implemented.</div>
-            </div>
-          </div>
+          <canvas id="cwSpectrumCanvas" class="monitor-canvas" aria-label="CW receive spectrum"></canvas>
         </article>
         <article class="monitor-panel">
           <div class="monitor-head">
-            <h3>CW spectrum</h3>
-            <span>Waiting for firmware DSP</span>
+            <h3>Waterfall</h3>
+            <span id="cwWaterfallRange">— Hz · newest at top</span>
           </div>
-          <div class="cw-placeholder">No live spectrum data is currently provided by the firmware.</div>
+          <canvas id="cwWaterfallCanvas" class="monitor-canvas" aria-label="CW waterfall"></canvas>
         </article>
       </div>
     </div>
@@ -471,7 +450,7 @@
       <div class="decoder-head">
         <div>
           <h3>Decoded CW text</h3>
-          <div class="hint">The receive decoder is not yet implemented; no sample text is shown.</div>
+          <div class="hint">Decoded on the device from the GPIO34 audio; the same text as the TFT. Own transmissions are not shown.</div>
         </div>
         <button class="iconbtn" id="cwDecoderClear" type="button">Clear</button>
       </div>
@@ -842,6 +821,7 @@
     applyMonitorMode(cfg.rxMonitorMode || 'rtty');
     document.getElementById('cwSpeedWpm').value = cfg.cwSpeedWpm || 20;
     document.getElementById('rxReverse').checked = !!cfg.rxReverse;
+    document.getElementById('cwPitchHz').value = cfg.cwPitchHz || 700;
     var tci = cfg.tci || {};
     document.getElementById('tciEnabled').checked = !!tci.enabled;
     document.getElementById('tciServerIp').value = tci.serverIp || '192.168.1.100';
@@ -1040,11 +1020,11 @@
     }
   }
 
-  function drawSpectrum(frame) {
-    sizeMonitorCanvas(tuningCanvas);
-    var ctx = tuningCanvas.getContext('2d');
-    var w = tuningCanvas.width;
-    var h = tuningCanvas.height;
+  function drawSpectrum(canvas, frame) {
+    sizeMonitorCanvas(canvas);
+    var ctx = canvas.getContext('2d');
+    var w = canvas.width;
+    var h = canvas.height;
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     ctx.fillStyle = '#090d1b';
     ctx.fillRect(0, 0, w, h);
@@ -1058,11 +1038,12 @@
       ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
       ctx.fillText(i === 0 ? '0 dB' : '-' + (i * 20), 4, Math.max(12 * dpr, gy - 3));
     }
-    // frequency ticks every 250 Hz
-    for (var hz = Math.ceil(frame.lowHz / 250) * 250; hz <= frame.highHz; hz += 250) {
+    // frequency ticks: every 250 Hz (RTTY) or 100 Hz (CW)
+    var step = frame.cw ? 100 : 250;
+    for (var hz = Math.ceil(frame.lowHz / step) * step; hz <= frame.highHz; hz += step) {
       var gx = Math.round(freqX(frame, hz, w)) + .5;
       ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
-      if (hz % 500 === 0) ctx.fillText(String(hz), gx + 3, h - 4);
+      if (hz % (step * 2) === 0) ctx.fillText(String(hz), gx + 3, h - 4);
     }
 
     var bins = frame.bins;
@@ -1090,17 +1071,17 @@
     if (!frame.cw) drawGuide(ctx, frame, frame.spaceHz, w, h, '#fb923c', 'S');
   }
 
-  function addWaterfallRow(frame) {
-    var resized = sizeMonitorCanvas(waterfallCanvas);
-    var ctx = waterfallCanvas.getContext('2d');
-    var w = waterfallCanvas.width;
-    var h = waterfallCanvas.height;
+  function addWaterfallRow(canvas, frame) {
+    var resized = sizeMonitorCanvas(canvas);
+    var ctx = canvas.getContext('2d');
+    var w = canvas.width;
+    var h = canvas.height;
     var rowH = 2;
     if (resized) {
       ctx.fillStyle = '#090d1b';
       ctx.fillRect(0, 0, w, h);
     } else {
-      ctx.drawImage(waterfallCanvas, 0, 0, w, h - rowH, 0, rowH, w, h - rowH);
+      ctx.drawImage(canvas, 0, 0, w, h - rowH, 0, rowH, w, h - rowH);
     }
     var row = ctx.createImageData(w, rowH);
     var n = frame.bins.length;
@@ -1122,9 +1103,31 @@
     });
   }
 
+  function applyCwSpectrum(data) {
+    document.getElementById('cwDataBadge').textContent = data.signal ? '● Live · signal' : '● Live';
+    document.getElementById('cwRxWpm').textContent =
+      data.signal && data.rxWpm ? data.rxWpm + ' WPM' : '— WPM · no signal';
+    var tune = data.tuneHz === null || data.tuneHz === undefined ? 'tune —' :
+      'tune ' + (data.tuneHz > 0 ? '+' : '') + data.tuneHz + ' Hz';
+    document.getElementById('cwSquelch').textContent =
+      (!data.decoder ? 'decoder off' : (data.signal ? 'open' : 'closed')) + ', ' + tune;
+    document.getElementById('cwPitchReadout').textContent = data.markHz + ' Hz · pitch guide';
+    document.getElementById('cwWaterfallRange').textContent =
+      data.lowHz + '–' + data.highHz + ' Hz · newest at top';
+    var tabVisible = document.getElementById('tab-cw').classList.contains('active');
+    if (tabVisible && Array.isArray(data.bins)) {
+      drawSpectrum(document.getElementById('cwSpectrumCanvas'), data);
+      addWaterfallRow(document.getElementById('cwWaterfallCanvas'), data);
+    }
+  }
+
   function applySpectrum(data) {
     lastSpectrum = data;
     lastSpectrumAt = Date.now();
+    if (data.cw) {
+      applyCwSpectrum(data);
+      return;
+    }
     var badge = document.getElementById('rttyDataBadge');
     badge.textContent = data.signal ? '● Live · signal' : '● Live';
     document.getElementById('rttyMark').textContent = data.markHz + ' Hz';
@@ -1143,14 +1146,14 @@
       data.lowHz + '–' + data.highHz + ' Hz · newest at top';
     var tabVisible = document.getElementById('tab-rtty').classList.contains('active');
     if (tabVisible && !rttyPaused && Array.isArray(data.bins)) {
-      drawSpectrum(data);
-      addWaterfallRow(data);
+      drawSpectrum(tuningCanvas, data);
+      addWaterfallRow(waterfallCanvas, data);
     }
   }
 
   function applyRxText(data) {
     if (typeof data.text !== 'string' || data.text.length === 0) return;
-    var el = document.getElementById('decoderText1');
+    var el = document.getElementById(data.mode === 'cw' ? 'cwDecoderText' : 'decoderText1');
     var atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
     var text = el.textContent + data.text.replace(/\r\n?/g, '\n');
     if (text.length > RX_TEXT_MAX) text = text.slice(text.length - RX_TEXT_MAX);
@@ -1163,6 +1166,7 @@
   setInterval(function () {
     if (lastSpectrumAt && Date.now() - lastSpectrumAt > 3000) {
       document.getElementById('rttyDataBadge').textContent = '● No audio data';
+      document.getElementById('cwDataBadge').textContent = '● No audio data';
     }
   }, 1000);
 
@@ -1338,19 +1342,20 @@
 
   // ---- CW monitor controls ----
   var cwPitchInput = document.getElementById('cwPitchHz');
-  var savedCwPitch = Number(localStorage.getItem('easyfsk-cw-pitch-hz'));
-  if (Number.isFinite(savedCwPitch) && savedCwPitch >= 300 && savedCwPitch <= 1200) {
-    cwPitchInput.value = String(savedCwPitch);
-  }
-  function updateCwPitchReadout() {
+  cwPitchInput.addEventListener('change', function () {
     var pitch = Number(cwPitchInput.value);
-    if (Number.isFinite(pitch) && pitch >= 300 && pitch <= 1200) {
-      document.getElementById('cwPitchReadout').textContent = pitch + ' Hz · center';
-      localStorage.setItem('easyfsk-cw-pitch-hz', String(pitch));
-    }
-  }
-  cwPitchInput.addEventListener('change', updateCwPitchReadout);
-  updateCwPitchReadout();
+    if (!Number.isFinite(pitch) || pitch < 300 || pitch > 1200) return;
+    fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cwPitchHz: Math.round(pitch) })
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      document.getElementById('cwPitchReadout').textContent = data.ok ?
+        Math.round(pitch) + ' Hz · pitch guide' : 'Pitch not saved: ' + (data.message || 'error');
+    }).catch(function () {
+      document.getElementById('cwPitchReadout').textContent = 'Pitch not saved: connection error';
+    });
+  });
 
   document.getElementById('cwDecoderClear').addEventListener('click', function () {
     document.getElementById('cwDecoderText').textContent = '';

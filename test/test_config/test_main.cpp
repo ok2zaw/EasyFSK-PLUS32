@@ -357,10 +357,33 @@ void test_rx_reverse_defaults_off_validates_and_round_trips() {
   TEST_ASSERT_TRUE(loaded.rxReverse);
 }
 
+void test_cw_pitch_defaults_validates_and_round_trips() {
+  Config cfg;
+  TEST_ASSERT_EQUAL_UINT16(700, cfg.cwPitchHz);
+  for (int bad : {299, 1201}) {
+    JsonDocument input;
+    input["cwPitchHz"] = bad;
+    JsonDocument errorDoc;
+    JsonObject errors = errorDoc.to<JsonObject>();
+    TEST_ASSERT_FALSE(configValidate(input.as<JsonVariantConst>(), cfg, errors));
+    TEST_ASSERT_TRUE(errors["cwPitchHz"].is<const char *>());
+  }
+  JsonDocument good;
+  good["cwPitchHz"] = 600;
+  JsonDocument okDoc;
+  JsonObject none = okDoc.to<JsonObject>();
+  TEST_ASSERT_TRUE(configValidate(good.as<JsonVariantConst>(), cfg, none));
+  TEST_ASSERT_TRUE(configSave(cfg));
+  Config loaded;
+  TEST_ASSERT_TRUE(configLoad(loaded));
+  TEST_ASSERT_EQUAL_UINT16(600, loaded.cwPitchHz);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_missing_file_returns_defaults);
   RUN_TEST(test_rx_reverse_defaults_off_validates_and_round_trips);
+  RUN_TEST(test_cw_pitch_defaults_validates_and_round_trips);
   RUN_TEST(test_corrupt_json_returns_defaults);
   RUN_TEST(test_partial_valid_file_overrides_only_present_fields);
   RUN_TEST(test_load_keeps_valid_fields_when_another_field_is_invalid);

@@ -80,7 +80,10 @@ void test_cw_monitor_and_builtin_transmitter_are_available_in_cw_mode() {
   assertContains("applyMonitorMode(cfg.rxMonitorMode || 'rtty')");
   assertContains("id=\"cwPitchHz\" min=\"300\" max=\"1200\"");
   assertContains("id=\"cwDecoderText\"");
-  assertContains("No live spectrum data is currently provided by the firmware.");
+  assertContains("id=\"cwSpectrumCanvas\"");
+  assertContains("id=\"cwWaterfallCanvas\"");
+  assertContains("body: JSON.stringify({ cwPitchHz: Math.round(pitch) })");
+  assertContains("data.mode === 'cw' ? 'cwDecoderText' : 'decoderText1'");
   assertContains("id=\"cwBtnSend\"");
   assertContains("id=\"cwBtnAbort\"");
   assertContains("fetch('/api/tx/send'");

@@ -265,6 +265,7 @@ void pushTask(void *) {
         doc["signal"] = frame.signal;
         doc["quality"] = static_cast<int>(frame.quality * 10 + 0.5f) / 10.0f;
         doc["framingErrors"] = frame.framingErrors;
+        doc["rxWpm"] = frame.rxWpm;
         if (frame.tuneValid) {
           doc["tuneHz"] = frame.tuneHz;
         } else {
@@ -282,6 +283,7 @@ void pushTask(void *) {
         text[n] = '\0';
         JsonDocument doc;
         doc["type"] = "rx";
+        doc["mode"] = ConfigStore::get().rxMonitorMode == RxMonitorMode::Cw ? "cw" : "rtty";
         doc["text"] = text;
         String body;
         serializeJson(doc, body);
