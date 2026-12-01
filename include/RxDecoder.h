@@ -12,7 +12,8 @@
 // Mark/Space tones (tci.markHz/spaceHz) and rxReverse follow the configuration; changes
 // apply within about a second. Characters are not shown while this unit is
 // transmitting (the receiver audio would only echo our own TX).
-// Core 0, priority 2: below the MCP service task, above the display task.
+// Core 0, priority 11: above AsyncTCP (10) so web traffic cannot make it
+// fall behind the 410 ms sample ring; it sleeps 20 ms between short bursts.
 // ---------------------------------------------------------------------------
 
 namespace RxDecoder {

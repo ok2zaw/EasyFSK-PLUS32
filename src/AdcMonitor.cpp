@@ -22,6 +22,8 @@ uint16_t s_tap[kTapSize];
 volatile uint32_t s_tapWritten = 0; // total decimated samples written
 volatile uint32_t s_tapUpdatedMs = 0;
 
+uint32_t s_overflowReads = 0;
+
 portMUX_TYPE s_snapshotMux = portMUX_INITIALIZER_UNLOCKED;
 Snapshot s_snapshot;
 
@@ -46,11 +48,22 @@ void samplingTask(void *) {
   uint16_t pairFirst = 0;
   bool havePairFirst = false;
 
+  uint32_t lastOverflowLogMs = 0;
   for (;;) {
     uint32_t bytesRead = 0;
     esp_err_t result = adc_digi_read_bytes(buffer, sizeof(buffer), &bytesRead, 100);
     if (result == ESP_ERR_TIMEOUT) continue;
-    if (result != ESP_OK) {
+    if (result == ESP_ERR_INVALID_STATE) {
+      // IDF 4.4: the driver's ring buffer overflowed at some point. The flag
+      // is sticky, but this read still returned valid data -- use it.
+      // (Discarding it stopped all audio for good after the first overflow.)
+      s_overflowReads++;
+      const uint32_t now = millis();
+      if (now - lastOverflowLogMs >= 10000) {
+        lastOverflowLogMs = now;
+        Serial.println(F("ADC monitor: DMA buffer overflowed (samples lost once)"));
+      }
+    } else if (result != ESP_OK) {
       Serial.printf("ADC monitor: DMA read failed: %s\n", esp_err_to_name(result));
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
@@ -84,7 +97,9 @@ void samplingTask(void *) {
 
 bool configureDma() {
   adc_digi_init_config_t initConfig = {};
-  initConfig.max_store_buf_size = 2048;
+  // ~400 ms of 20 kHz samples, so short CPU bursts (web server, display)
+  // cannot overflow the driver's ring buffer.
+  initConfig.max_store_buf_size = 16384;
   initConfig.conv_num_each_intr = 256;
   initConfig.adc1_chan_mask = kAdc1ChannelMask;
   initConfig.adc2_chan_mask = 0;
@@ -124,9 +139,11 @@ bool configureDma() {
 
 } // namespace
 
+// Priority 12: above AsyncTCP (10) so web traffic cannot starve the DMA
+// reader; the task only copies and sums samples and blocks on the driver.
 bool begin() {
   if (!configureDma()) return false;
-  if (xTaskCreatePinnedToCore(samplingTask, "AdcMonitor", 3072, nullptr, 2, nullptr, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCore(samplingTask, "AdcMonitor", 3072, nullptr, 12, nullptr, 0) != pdPASS) {
     adc_digi_stop();
     Serial.println(F("ADC monitor: could not create sampling task"));
     return false;

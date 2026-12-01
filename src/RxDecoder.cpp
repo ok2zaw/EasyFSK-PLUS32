@@ -99,7 +99,7 @@ void decoderTask(void *) {
 } // namespace
 
 void begin() {
-  if (xTaskCreatePinnedToCore(decoderTask, "RxDecoder", 4096, nullptr, 2, nullptr, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCore(decoderTask, "RxDecoder", 4096, nullptr, 11, nullptr, 0) != pdPASS) {
     Serial.println(F("RX decoder: task creation failed"));
   }
 }
