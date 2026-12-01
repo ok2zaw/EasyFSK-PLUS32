@@ -744,7 +744,11 @@ void displayTask(void *) {
     }
     if (s_footerDirty) drawFooter();
 
-    if (xQueueReceive(s_queue, &e, pdMS_TO_TICKS(10)) == pdTRUE) handle(e);
+    // Always sleep, even with events waiting: a steady stream of decoded
+    // RX characters must not keep this task busy, or IDLE0 never runs and
+    // the task watchdog resets the ESP (seen on the bench 2026-12-01).
+    // Pending events are drained at the top of the next pass.
+    vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
 
