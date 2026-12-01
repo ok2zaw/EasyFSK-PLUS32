@@ -623,7 +623,8 @@ void pollConfig() {
     if (scene.low < 100) scene.low = 100;
     scene.high = scene.low + 1500;
     const int shift = abs(static_cast<int>(scene.space) - static_cast<int>(scene.mark));
-    snprintf(s_speed, sizeof(s_speed), "%.2f Bd %d Hz", cfg.baudRate, shift);
+    snprintf(s_speed, sizeof(s_speed), "%.2f Bd %d Hz%s", cfg.baudRate, shift,
+             cfg.rxReverse ? " REV" : "");
   }
   if (scene.cw != s_scene.cw || scene.mark != s_scene.mark || scene.space != s_scene.space) {
     s_scene = scene;

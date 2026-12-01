@@ -89,6 +89,9 @@ struct Config {
   // GPIO"/pin-swap and CW/Winkey sections).
   Uart2Mode uart2Mode = Uart2Mode::Fsk2;
   RxMonitorMode rxMonitorMode = RxMonitorMode::Rtty;
+  // RTTY receive polarity: false = mark is the configured mark tone
+  // (tci.markHz, normally the lower 2125 Hz); true = tones swapped (REV).
+  bool rxReverse = false;
   // Power-on/default CW speed: loaded into the CW engine at boot and
   // whenever this stored value itself changes. The Winkey host's speed
   // command (0x02) changes only the RUNNING speed and is never written back

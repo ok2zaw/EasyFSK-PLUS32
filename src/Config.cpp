@@ -102,6 +102,7 @@ void configToJson(const Config &cfg, JsonObject out) {
   out["liveLcdText"] = cfg.liveLcdText;
   out["uart2Mode"] = (cfg.uart2Mode == Uart2Mode::Cw) ? "cw" : "fsk2";
   out["rxMonitorMode"] = (cfg.rxMonitorMode == RxMonitorMode::Cw) ? "cw" : "rtty";
+  out["rxReverse"] = cfg.rxReverse;
   out["cwSpeedWpm"] = cfg.cwSpeedWpm;
 
   JsonObject net = out["network"].to<JsonObject>();
@@ -251,6 +252,16 @@ static bool configMerge(JsonVariantConst in, Config &out, JsonObject errors,
       }
     } else {
       errors["rxMonitorMode"] = "must be a string";
+      ok = false;
+    }
+  }
+
+  JsonVariantConst rxReverse = in["rxReverse"];
+  if (!rxReverse.isNull()) {
+    if (rxReverse.is<bool>()) {
+      result.rxReverse = rxReverse.as<bool>();
+    } else {
+      errors["rxReverse"] = "must be a boolean";
       ok = false;
     }
   }

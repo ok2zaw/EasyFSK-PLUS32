@@ -563,8 +563,8 @@
       </div>
 
       <div class="field">
-        <label><input type="checkbox" id="liveLcdText">Show live TX text on the status LCD</label>
-        <div class="hint">Disable only if you notice this affecting timing on very slow displays.</div>
+        <label><input type="checkbox" id="liveLcdText">Show live TX text on the status display</label>
+        <div class="hint">TX characters on the TFT text line. Drawing never delays keying.</div>
       </div>
 
       <h2>UART2 / CW</h2>
@@ -575,7 +575,7 @@
             <option value="fsk2">FSK2 / RTTY (9600, 8-N-1)</option>
             <option value="cw">Winkey CW (1200, 8-N-2)</option>
           </select>
-          <div class="hint">Changes UART2 framing immediately. Physical CW/FSK routing still requires the planned MCP23017 output.</div>
+          <div class="hint">Changes UART2 framing immediately. The FSK/CW output branch follows the source of each transmission, not this setting.</div>
         </div>
         <div class="field">
           <label for="cwSpeedWpm">CW speed (WPM)</label>
@@ -588,7 +588,11 @@
             <option value="rtty">RTTY</option>
             <option value="cw">CW</option>
           </select>
-          <div class="hint">Independent of UART2 transmit mode. Selects the receive monitor and the future physical TUNE LED function.</div>
+          <div class="hint">Independent of UART2 transmit mode. Selects the receive decoder and the TFT spectrum/tuning view.</div>
+        </div>
+        <div class="field">
+          <label><input type="checkbox" id="rxReverse">RTTY RX reverse (REV)</label>
+          <div class="hint">Swaps mark and space for decoding, e.g. for a signal received on the other sideband. Uses the Mark/Space tones from the TCI section.</div>
         </div>
       </div>
 
@@ -844,6 +848,7 @@
     localRxModeOverride = null;
     applyMonitorMode(cfg.rxMonitorMode || 'rtty');
     document.getElementById('cwSpeedWpm').value = cfg.cwSpeedWpm || 20;
+    document.getElementById('rxReverse').checked = !!cfg.rxReverse;
     var tci = cfg.tci || {};
     document.getElementById('tciEnabled').checked = !!tci.enabled;
     document.getElementById('tciServerIp').value = tci.serverIp || '192.168.1.100';
@@ -886,6 +891,7 @@
       liveLcdText: document.getElementById('liveLcdText').checked,
       uart2Mode: document.getElementById('uart2Mode').value,
       rxMonitorMode: document.getElementById('rxMonitorMode').value,
+      rxReverse: document.getElementById('rxReverse').checked,
       cwSpeedWpm: parseInt(document.getElementById('cwSpeedWpm').value, 10),
       tci: {
         enabled: document.getElementById('tciEnabled').checked,

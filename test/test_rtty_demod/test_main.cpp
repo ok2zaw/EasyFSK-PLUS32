@@ -151,6 +151,26 @@ void test_squelch_opens_on_signal() {
   TEST_ASSERT_TRUE(demod.quality() > 10.0f);
 }
 
+void test_reverse_decodes_swapped_tones_only_when_enabled() {
+  Signal sig;
+  sig.markHz = 2295.0f; // transmitter with mark/space swapped
+  sig.spaceHz = 2125.0f;
+  const std::vector<float> audio = synthesize(encode("CQ DE OK2ZAW"), sig);
+  RttyDemod demod;
+  std::string text;
+  char c;
+  TEST_ASSERT_TRUE(demod.configure(kFs, sig.baud, 2125.0f, 2295.0f, true));
+  for (float s : audio)
+    if (demod.process(s, c)) text += c;
+  TEST_ASSERT_EQUAL_STRING("CQ DE OK2ZAW", text.c_str());
+
+  text.clear();
+  TEST_ASSERT_TRUE(demod.configure(kFs, sig.baud, 2125.0f, 2295.0f, false));
+  for (float s : audio)
+    if (demod.process(s, c)) text += c;
+  TEST_ASSERT_TRUE(text != "CQ DE OK2ZAW");
+}
+
 void test_rejects_unusable_configuration() {
   RttyDemod demod;
   TEST_ASSERT_FALSE(demod.configure(kFs, 10.0f, 2125, 2295)); // bit longer than the filter
@@ -170,6 +190,7 @@ int main(int, char **) {
   RUN_TEST(test_tolerates_moderate_mistuning);
   RUN_TEST(test_noise_only_produces_no_text_and_keeps_squelch_closed);
   RUN_TEST(test_squelch_opens_on_signal);
+  RUN_TEST(test_reverse_decodes_swapped_tones_only_when_enabled);
   RUN_TEST(test_rejects_unusable_configuration);
   return UNITY_END();
 }

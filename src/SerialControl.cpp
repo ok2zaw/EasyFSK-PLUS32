@@ -46,12 +46,12 @@ void printConfig() {
   Serial.println(F("ms"));
   Serial.print(F("  Callsign:      "));
   Serial.println(cfg.callsign[0] != '\0' ? cfg.callsign : "(not set)");
-  Serial.print(F("  Live LCD text: "));
+  Serial.print(F("  Live TX text:  "));
   Serial.println(cfg.liveLcdText ? "on" : "off");
 }
 
 // Applies one field, mirroring the AVR original's single-key config
-// commands ('0'/'1' polarity, '4'/'5'/'7' baud, 'D'/'d' live-LCD toggle).
+// commands ('0'/'1' polarity, '4'/'5'/'7' baud, 'D'/'d' live TX text toggle).
 template <typename T>
 void applySingleField(const char *key, const T &value) {
   JsonDocument doc;
@@ -187,7 +187,7 @@ void poll() {
   } else if (b == COMMAND_ESCAPE) {
     s_mode = Mode::Config;
     Serial.print(F("\n--- Config menu: 0/1 polarity, 4/5/7 baud, L/T/l/t PTT/PA "
-                    "lead/tail, C callsign, D/d live LCD text, ? show config ---\n"));
+                    "lead/tail, C callsign, D/d live TX text, ? show config ---\n"));
   } else {
     TxManager::enqueueByte(b, TxManager::Source::SerialLink);
   }

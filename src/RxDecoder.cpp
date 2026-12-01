@@ -24,8 +24,10 @@ struct Params {
   float baud = 0;
   float markHz = 0;
   float spaceHz = 0;
+  bool reverse = false;
   bool operator==(const Params &o) const {
-    return rtty == o.rtty && baud == o.baud && markHz == o.markHz && spaceHz == o.spaceHz;
+    return rtty == o.rtty && baud == o.baud && markHz == o.markHz && spaceHz == o.spaceHz &&
+           reverse == o.reverse;
   }
 };
 
@@ -45,10 +47,11 @@ void applyConfig(bool force) {
   p.baud = cfg.baudRate;
   p.markHz = cfg.tci.markHz;
   p.spaceHz = cfg.tci.spaceHz;
+  p.reverse = cfg.rxReverse;
   if (!force && p == s_params) return;
   s_params = p;
   const bool ok = p.rtty && s_demod.configure(AdcMonitor::AUDIO_TAP_RATE_HZ, p.baud,
-                                               p.markHz, p.spaceHz);
+                                               p.markHz, p.spaceHz, p.reverse);
   if (p.rtty && !ok) {
     Serial.printf("RX decoder: unusable RTTY settings (%.2f Bd, %.0f/%.0f Hz)\n", p.baud,
                   p.markHz, p.spaceHz);

@@ -8,8 +8,8 @@
 // no second sampler), runs RttyDemod and passes decoded characters to the
 // TFT RX text line.
 //
-// Active while the configuration's rxMonitorMode is RTTY. Baud rate and the
-// Mark/Space tones (tci.markHz/spaceHz) follow the configuration; changes
+// Active while the configuration's rxMonitorMode is RTTY. Baud rate, the
+// Mark/Space tones (tci.markHz/spaceHz) and rxReverse follow the configuration; changes
 // apply within about a second. Characters are not shown while this unit is
 // transmitting (the receiver audio would only echo our own TX).
 // Core 0, priority 2: below the MCP service task, above the display task.

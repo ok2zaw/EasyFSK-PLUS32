@@ -332,9 +332,35 @@ void test_rename_failure_preserves_previous_config() {
   TEST_ASSERT_EQUAL_STRING("OLD", loaded.callsign);
 }
 
+void test_rx_reverse_defaults_off_validates_and_round_trips() {
+  Config cfg;
+  TEST_ASSERT_FALSE(cfg.rxReverse);
+
+  JsonDocument bad;
+  bad["rxReverse"] = "yes";
+  JsonDocument errorDoc;
+  JsonObject errors = errorDoc.to<JsonObject>();
+  TEST_ASSERT_FALSE(configValidate(bad.as<JsonVariantConst>(), cfg, errors));
+  TEST_ASSERT_TRUE(errors["rxReverse"].is<const char *>());
+  TEST_ASSERT_FALSE(cfg.rxReverse);
+
+  JsonDocument good;
+  good["rxReverse"] = true;
+  JsonDocument okErrors;
+  JsonObject none = okErrors.to<JsonObject>();
+  TEST_ASSERT_TRUE(configValidate(good.as<JsonVariantConst>(), cfg, none));
+  TEST_ASSERT_TRUE(cfg.rxReverse);
+
+  TEST_ASSERT_TRUE(configSave(cfg));
+  Config loaded;
+  TEST_ASSERT_TRUE(configLoad(loaded));
+  TEST_ASSERT_TRUE(loaded.rxReverse);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_missing_file_returns_defaults);
+  RUN_TEST(test_rx_reverse_defaults_off_validates_and_round_trips);
   RUN_TEST(test_corrupt_json_returns_defaults);
   RUN_TEST(test_partial_valid_file_overrides_only_present_fields);
   RUN_TEST(test_load_keeps_valid_fields_when_another_field_is_invalid);
