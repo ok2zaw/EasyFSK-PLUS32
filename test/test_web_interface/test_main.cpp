@@ -12,6 +12,7 @@
 
 #include "ConfigStore.h"
 #include "AdcMonitor.h"
+#include "RxFeed.h"
 #include "FskTimer.h"
 #include "TxManager.h"
 #include "WebConfigApi.h"
@@ -59,6 +60,9 @@ struct DependencyMock {
   bool abortResult = true;
   uint32_t underruns = 0;
   AdcMonitor::Snapshot adc;
+  bool haveSpectrum = false;
+  RxFeed::Spectrum spectrum;
+  std::string rxText;
   int configApiStatus = 200;
   bool configApiOk = true;
   size_t configApiCalls = 0;
@@ -168,6 +172,22 @@ namespace AdcMonitor {
 Snapshot getSnapshot() { return mock.adc; }
 
 } // namespace AdcMonitor
+
+namespace RxFeed {
+
+bool latestSpectrum(Spectrum &out, uint32_t lastSeq) {
+  if (!mock.haveSpectrum || mock.spectrum.seq == lastSeq) return false;
+  out = mock.spectrum;
+  return true;
+}
+
+size_t readRxText(uint32_t &cursor, char *out, size_t max) {
+  size_t n = 0;
+  while (cursor < mock.rxText.size() && n < max) out[n++] = mock.rxText[cursor++];
+  return n;
+}
+
+} // namespace RxFeed
 
 void setUp() {
   mock.reset();
@@ -375,6 +395,57 @@ void test_adc_level_and_overload_are_pushed_to_websocket() {
   TEST_ASSERT_EQUAL_UINT8(42, update["levelPct"].as<uint8_t>());
   TEST_ASSERT_TRUE(update["clipped"].as<bool>());
   TEST_ASSERT_EQUAL_UINT32(20, update["updatedAtMs"].as<uint32_t>());
+}
+
+void test_rx_spectrum_and_text_are_pushed_to_connected_clients() {
+  mock.haveSpectrum = true;
+  mock.spectrum.seq = 7;
+  mock.spectrum.lowHz = 1500;
+  mock.spectrum.highHz = 3000;
+  mock.spectrum.markHz = 2125;
+  mock.spectrum.spaceHz = 2295;
+  mock.spectrum.decoderActive = true;
+  mock.spectrum.signal = true;
+  mock.spectrum.quality = 12.34f;
+  mock.spectrum.tuneValid = true;
+  mock.spectrum.tuneHz = -7;
+  mock.spectrum.level[0] = 10;
+  mock.spectrum.level[RxFeed::SPECTRUM_BINS - 1] = 250;
+  mock.rxText = "CQ DE OK2ZAW";
+  WebServerMock::socket->sentBodies.clear();
+
+  runOnePushTaskIteration(200);
+  JsonDocument spectrum;
+  JsonDocument rx;
+  for (const std::string &body : WebServerMock::socket->sentBodies) {
+    JsonDocument doc;
+    deserializeJson(doc, body);
+    if (doc["type"] == "spectrum") spectrum = doc;
+    if (doc["type"] == "rx") rx = doc;
+  }
+  TEST_ASSERT_EQUAL_UINT16(1500, spectrum["lowHz"].as<uint16_t>());
+  TEST_ASSERT_EQUAL_UINT16(2295, spectrum["spaceHz"].as<uint16_t>());
+  TEST_ASSERT_TRUE(spectrum["signal"].as<bool>());
+  TEST_ASSERT_EQUAL_INT(-7, spectrum["tuneHz"].as<int>());
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.3f, spectrum["quality"].as<float>());
+  TEST_ASSERT_EQUAL_UINT32(RxFeed::SPECTRUM_BINS, spectrum["bins"].size());
+  TEST_ASSERT_EQUAL_UINT8(250, spectrum["bins"][RxFeed::SPECTRUM_BINS - 1].as<uint8_t>());
+  TEST_ASSERT_EQUAL_STRING("CQ DE OK2ZAW", rx["text"].as<const char *>());
+}
+
+void test_rx_feed_is_not_sent_without_clients() {
+  mock.haveSpectrum = true;
+  mock.spectrum.seq = 3;
+  mock.rxText = "TEST";
+  WebServerMock::socket->clientCount = 0;
+  WebServerMock::socket->sentBodies.clear();
+
+  runOnePushTaskIteration(200);
+  for (const std::string &body : WebServerMock::socket->sentBodies) {
+    TEST_ASSERT_EQUAL(std::string::npos, body.find("\"spectrum\""));
+    TEST_ASSERT_EQUAL(std::string::npos, body.find("\"rx\""));
+  }
+  WebServerMock::socket->clientCount = 1;
 }
 
 void test_idle_send_queues_complete_web_session() {
@@ -609,6 +680,8 @@ int main(int, char **) {
   RUN_TEST(test_system_route_tracks_link_loss_and_recovery);
   RUN_TEST(test_heartbeat_tracks_link_loss_and_recovery);
   RUN_TEST(test_adc_level_and_overload_are_pushed_to_websocket);
+  RUN_TEST(test_rx_spectrum_and_text_are_pushed_to_connected_clients);
+  RUN_TEST(test_rx_feed_is_not_sent_without_clients);
   RUN_TEST(test_idle_send_queues_complete_web_session);
   RUN_TEST(test_send_appends_only_bytes_to_active_rtty_session);
   RUN_TEST(test_cw_mode_send_queues_chars_for_the_builtin_cw_engine);

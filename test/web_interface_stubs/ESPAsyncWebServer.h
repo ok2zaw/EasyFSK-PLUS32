@@ -93,6 +93,12 @@ public:
 
 class AsyncStaticWebHandler : public AsyncWebHandler {
 public:
+  AsyncStaticWebHandler &setTryGzipFirst(bool value) {
+    tryGzipFirst = value;
+    return *this;
+  }
+  bool tryGzipFirst = true;
+
   AsyncStaticWebHandler &setDefaultFile(const char *value) {
     defaultFile = value;
     return *this;
@@ -123,8 +129,10 @@ public:
   void onEvent(AwsEventHandler callbackValue) { callback = callbackValue; }
   void textAll(const String &body) { sentBodies.emplace_back(body.c_str()); }
   void cleanupClients() { cleanupCount++; }
+  size_t count() const { return clientCount; }
 
   std::string path;
+  size_t clientCount = 1;
   AwsEventHandler callback;
   std::vector<std::string> sentBodies;
   size_t cleanupCount = 0;

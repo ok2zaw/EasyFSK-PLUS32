@@ -3,6 +3,7 @@
 #include "ConfigStore.h"
 #include "FskTimer.h"
 #include "AdcMonitor.h"
+#include "RxFeed.h"
 #include "Version.h"
 #include "WebConfigApi.h"
 #include "WebTxPolicy.h"
@@ -212,6 +213,9 @@ void pushTask(void *) {
   uint32_t lastRevision = 0xFFFFFFFF; // force an initial push
   uint32_t lastHeartbeatMs = 0;
   uint32_t lastAdcPushMs = 0;
+  uint32_t lastRxFeedMs = 0;
+  uint32_t lastSpectrumSeq = 0;
+  uint32_t rxTextCursor = 0;
 
   for (;;) {
     TxManager::Status st = TxManager::getStatus();
@@ -241,6 +245,48 @@ void pushTask(void *) {
       String body;
       serializeJson(doc, body);
       ws.textAll(body);
+    }
+
+    // Receive monitor (same data as the TFT): spectrum frames and decoded
+    // RX text, only while a browser is connected.
+    if (now - lastRxFeedMs >= 200 && ws.count() > 0) {
+      lastRxFeedMs = now;
+      RxFeed::Spectrum frame;
+      if (RxFeed::latestSpectrum(frame, lastSpectrumSeq)) {
+        lastSpectrumSeq = frame.seq;
+        JsonDocument doc;
+        doc["type"] = "spectrum";
+        doc["lowHz"] = frame.lowHz;
+        doc["highHz"] = frame.highHz;
+        doc["markHz"] = frame.markHz;
+        doc["spaceHz"] = frame.spaceHz;
+        doc["cw"] = frame.cw;
+        doc["decoder"] = frame.decoderActive;
+        doc["signal"] = frame.signal;
+        doc["quality"] = static_cast<int>(frame.quality * 10 + 0.5f) / 10.0f;
+        doc["framingErrors"] = frame.framingErrors;
+        if (frame.tuneValid) {
+          doc["tuneHz"] = frame.tuneHz;
+        } else {
+          doc["tuneHz"] = nullptr;
+        }
+        JsonArray bins = doc["bins"].to<JsonArray>();
+        for (uint8_t v : frame.level) bins.add(v);
+        String body;
+        serializeJson(doc, body);
+        ws.textAll(body);
+      }
+      char text[128];
+      const size_t n = RxFeed::readRxText(rxTextCursor, text, sizeof(text) - 1);
+      if (n > 0) {
+        text[n] = '\0';
+        JsonDocument doc;
+        doc["type"] = "rx";
+        doc["text"] = text;
+        String body;
+        serializeJson(doc, body);
+        ws.textAll(body);
+      }
     }
 
     if (now - lastHeartbeatMs >= 1000) {
@@ -278,7 +324,9 @@ void begin() {
   server.on("/api/tx/end", HTTP_POST, handleTxEnd);
   server.on("/api/tx/abort", HTTP_POST, handleTxAbort);
 
-  server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
+  // Only index.html exists; skipping the .gz probe avoids a LittleFS error
+  // log line on every page load.
+  server.serveStatic("/", LittleFS, "/").setTryGzipFirst(false).setDefaultFile("index.html");
 
   server.begin();
 

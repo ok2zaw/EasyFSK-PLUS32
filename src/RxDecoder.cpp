@@ -4,6 +4,7 @@
 #include "Config.h"
 #include "ConfigStore.h"
 #include "RttyDemod.h"
+#include "RxFeed.h"
 #include "StatusDisplay.h"
 #include "TxManager.h"
 
@@ -83,6 +84,7 @@ void decoderTask(void *) {
         char c;
         if (s_demod.process(s_block[i], c) && !transmitting) {
           StatusDisplay::appendRxChar(static_cast<uint8_t>(c));
+          RxFeed::appendRxText(c);
           s_chars++;
         }
       }

@@ -291,7 +291,7 @@
       <div class="rtty-toolbar">
         <div class="rtty-titleline">
           <h2>RTTY monitor</h2>
-          <span class="preview-badge" id="rttyDataBadge">● Preview data</span>
+          <span class="preview-badge" id="rttyDataBadge">● Waiting for audio</span>
         </div>
         <div class="rtty-actions">
           <label class="switch-label" for="decoderToggle">
@@ -311,8 +311,9 @@
       <div class="signal-strip" aria-label="RTTY signal status">
         <div class="signal-metric"><span>Mark</span><strong id="rttyMark">2125 Hz</strong></div>
         <div class="signal-metric"><span>Space</span><strong id="rttySpace">2295 Hz</strong></div>
-        <div class="signal-metric"><span>SNR</span><strong id="rttySnr">18.4 dB</strong></div>
-        <div class="signal-metric"><span>Bit sync</span><strong id="rttySync">Locked</strong></div>
+        <div class="signal-metric"><span>Signal</span><strong id="rttySnr">—</strong></div>
+        <div class="signal-metric"><span>Squelch</span><strong id="rttySync">—</strong></div>
+        <div class="signal-metric"><span>Tune</span><strong id="rttyTune">—</strong></div>
       </div>
 
       <section class="card adc-meter stale" id="adcMeter" aria-labelledby="adcMeterTitle">
@@ -340,15 +341,15 @@
       <div class="monitor-grid">
         <article class="monitor-panel">
           <div class="monitor-head">
-            <h3>Tuning pattern</h3>
-            <span>Mark × Space</span>
+            <h3>Spectrum</h3>
+            <span>dBFS · mark/space guides</span>
           </div>
-          <canvas id="tuningCanvas" class="monitor-canvas" aria-label="RTTY Lissajous tuning pattern"></canvas>
+          <canvas id="tuningCanvas" class="monitor-canvas" aria-label="RTTY receive spectrum"></canvas>
         </article>
         <article class="monitor-panel">
           <div class="monitor-head">
             <h3>Waterfall</h3>
-            <span>1800–2600 Hz · newest at top</span>
+            <span id="waterfallRange">— Hz · newest at top</span>
           </div>
           <canvas id="waterfallCanvas" class="monitor-canvas" aria-label="RTTY spectrum waterfall"></canvas>
         </article>
@@ -359,21 +360,13 @@
       <div class="decoder-head">
         <div>
           <h3>RTTY decoder</h3>
-          <div class="hint">DEC1 samples the bit midpoint; DEC2 averages the middle 70%.</div>
+          <div class="hint">Matched-filter decoder on the GPIO34 audio; the same text as the TFT. Own transmissions are not shown.</div>
         </div>
         <button class="iconbtn" id="decoderClear" type="button">Clear</button>
       </div>
-      <div class="decoder-columns">
-        <div class="decoder-column">
-          <div class="decoder-label"><span>DEC1 · midpoint</span><span id="dec1Quality">93%</span></div>
-          <pre class="decoder-text" id="decoderText1">CQ CQ CQ DE OK2ZAW OK2ZAW K
-599 014 014</pre>
-        </div>
-        <div class="decoder-column">
-          <div class="decoder-label"><span>DEC2 · averaged</span><span id="dec2Quality">98%</span></div>
-          <pre class="decoder-text" id="decoderText2">CQ CQ CQ DE OK2ZAW OK2ZAW K
-599 014 014</pre>
-        </div>
+      <div class="decoder-column">
+        <div class="decoder-label"><span>RX text</span><span id="dec1Quality">—</span></div>
+        <pre class="decoder-text" id="decoderText1"></pre>
       </div>
     </div>
 
@@ -985,11 +978,9 @@
     reader.readAsText(fileInput.files[0]);
   });
 
-  // ---- RTTY monitor preview ----
-  // The firmware does not publish RX DSP frames yet. These canvases use a
-  // lightweight synthetic signal so the layout and controls can be reviewed
-  // now; replace the generated points/rows with WebSocket payloads when the
-  // TuneMonitor data contract is implemented.
+  // ---- RTTY monitor: live data from the firmware ----
+  // 'spectrum' WebSocket frames are the TFT's FFT (same bins and band);
+  // 'rx' frames carry decoded text. Nothing here is simulated.
   var tuningCanvas = document.getElementById('tuningCanvas');
   var waterfallCanvas = document.getElementById('waterfallCanvas');
   var decoderToggle = document.getElementById('decoderToggle');
@@ -997,10 +988,11 @@
   var transmitterToggle = document.getElementById('transmitterToggle');
   var transmitterPanel = document.getElementById('transmitterPanel');
   var rttyPaused = false;
-  var rttyPhase = 0;
-  var lastWaterfallAt = 0;
+  var lastSpectrum = null;
+  var lastSpectrumAt = 0;
   var decoderVisibleKey = 'easyfsk-rtty-decoder-visible';
   var transmitterVisibleKey = 'easyfsk-rtty-transmitter-visible';
+  var RX_TEXT_MAX = 4000;
 
   function sizeMonitorCanvas(canvas) {
     var rect = canvas.getBoundingClientRect();
@@ -1013,49 +1005,6 @@
       return true;
     }
     return false;
-  }
-
-  function drawTuningPattern() {
-    sizeMonitorCanvas(tuningCanvas);
-    var ctx = tuningCanvas.getContext('2d');
-    var w = tuningCanvas.width;
-    var h = tuningCanvas.height;
-    ctx.fillStyle = '#090d1b';
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.strokeStyle = 'rgba(126, 148, 185, .15)';
-    ctx.lineWidth = 1;
-    for (var gx = 1; gx < 4; gx++) {
-      ctx.beginPath(); ctx.moveTo(w * gx / 4, 0); ctx.lineTo(w * gx / 4, h); ctx.stroke();
-    }
-    for (var gy = 1; gy < 4; gy++) {
-      ctx.beginPath(); ctx.moveTo(0, h * gy / 4); ctx.lineTo(w, h * gy / 4); ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(219, 164, 28, .32)';
-    ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
-
-    var trails = [
-      { alpha: .12, offset: -.055, width: 5 },
-      { alpha: .24, offset: -.025, width: 3 },
-      { alpha: .95, offset: 0, width: 1.6 }
-    ];
-    trails.forEach(function (trail) {
-      ctx.beginPath();
-      for (var i = 0; i <= 320; i++) {
-        var t = i / 320 * Math.PI * 2;
-        var flutter = Math.sin(t * 11 + rttyPhase * 2) * .012;
-        var x = w / 2 + Math.sin(t * 2 + trail.offset) * w * (.34 + flutter);
-        var y = h / 2 + Math.sin(t * 3 + .72 + rttyPhase * .12) * h * .34;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = 'rgba(72, 232, 188, ' + trail.alpha + ')';
-      ctx.lineWidth = trail.width * Math.min(window.devicePixelRatio || 1, 2);
-      ctx.shadowColor = 'rgba(72, 232, 188, .65)';
-      ctx.shadowBlur = trail.alpha > .8 ? 7 : 2;
-      ctx.stroke();
-    });
-    ctx.shadowBlur = 0;
   }
 
   function heatColour(level) {
@@ -1073,55 +1022,149 @@
     return [Math.round(r), Math.round(g), Math.round(b)];
   }
 
-  function drawWaterfallRow() {
+  function freqX(frame, hz, w) {
+    return (hz - frame.lowHz) / (frame.highHz - frame.lowHz) * w;
+  }
+
+  function drawGuide(ctx, frame, hz, w, h, colour, label) {
+    if (!hz || hz < frame.lowHz || hz > frame.highHz) return;
+    var x = Math.round(freqX(frame, hz, w)) + .5;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    ctx.setLineDash([]);
+    if (label) {
+      ctx.fillStyle = colour;
+      ctx.fillText(label, x + 4, 14);
+    }
+  }
+
+  function drawSpectrum(frame) {
+    sizeMonitorCanvas(tuningCanvas);
+    var ctx = tuningCanvas.getContext('2d');
+    var w = tuningCanvas.width;
+    var h = tuningCanvas.height;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    ctx.fillStyle = '#090d1b';
+    ctx.fillRect(0, 0, w, h);
+    ctx.font = Math.round(11 * dpr) + 'px ui-monospace, monospace';
+
+    // dBFS grid: 0, -20, -40, -60
+    ctx.strokeStyle = 'rgba(126, 148, 185, .15)';
+    ctx.fillStyle = 'rgba(126, 148, 185, .7)';
+    for (var i = 0; i <= 3; i++) {
+      var gy = Math.round(i * (h - 1) / 3) + .5;
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+      ctx.fillText(i === 0 ? '0 dB' : '-' + (i * 20), 4, Math.max(12 * dpr, gy - 3));
+    }
+    // frequency ticks every 250 Hz
+    for (var hz = Math.ceil(frame.lowHz / 250) * 250; hz <= frame.highHz; hz += 250) {
+      var gx = Math.round(freqX(frame, hz, w)) + .5;
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
+      if (hz % 500 === 0) ctx.fillText(String(hz), gx + 3, h - 4);
+    }
+
+    var bins = frame.bins;
+    var n = bins.length;
+    var grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, 'rgba(230, 230, 0, .85)');
+    grad.addColorStop(.5, 'rgba(0, 205, 55, .55)');
+    grad.addColorStop(1, 'rgba(0, 70, 220, .25)');
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (var b = 0; b < n; b++) {
+      var y = h - bins[b] / 255 * h;
+      ctx.lineTo(b / n * w, y);
+      ctx.lineTo((b + 1) / n * w, y);
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(72, 232, 188, .95)';
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.stroke();
+
+    drawGuide(ctx, frame, frame.markHz, w, h, '#22d3ee', frame.cw ? 'CW' : 'M');
+    if (!frame.cw) drawGuide(ctx, frame, frame.spaceHz, w, h, '#fb923c', 'S');
+  }
+
+  function addWaterfallRow(frame) {
     var resized = sizeMonitorCanvas(waterfallCanvas);
     var ctx = waterfallCanvas.getContext('2d');
     var w = waterfallCanvas.width;
     var h = waterfallCanvas.height;
+    var rowH = 2;
     if (resized) {
       ctx.fillStyle = '#090d1b';
       ctx.fillRect(0, 0, w, h);
     } else {
-      ctx.drawImage(waterfallCanvas, 0, 0, w, h - 2, 0, 2, w, h - 2);
+      ctx.drawImage(waterfallCanvas, 0, 0, w, h - rowH, 0, rowH, w, h - rowH);
     }
-
-    var row = ctx.createImageData(w, 2);
-    var mark = .406 + Math.sin(rttyPhase * .31) * .004;
-    var space = .619 + Math.sin(rttyPhase * .23) * .004;
+    var row = ctx.createImageData(w, rowH);
+    var n = frame.bins.length;
     for (var x = 0; x < w; x++) {
-      var f = x / w;
-      var markPeak = Math.exp(-Math.pow((f - mark) / .012, 2));
-      var spacePeak = Math.exp(-Math.pow((f - space) / .012, 2));
-      var shoulder = .22 * Math.exp(-Math.pow((f - .51) / .11, 2));
-      var noise = .04 + Math.random() * .11;
-      var level = Math.min(1, noise + Math.max(markPeak, spacePeak) * .84 + shoulder);
-      var rgb = heatColour(level);
-      for (var py = 0; py < 2; py++) {
+      var rgb = heatColour(frame.bins[Math.min(n - 1, Math.floor(x / w * n))] / 255);
+      for (var py = 0; py < rowH; py++) {
         var p = (py * w + x) * 4;
         row.data[p] = rgb[0]; row.data[p + 1] = rgb[1]; row.data[p + 2] = rgb[2]; row.data[p + 3] = 255;
       }
     }
     ctx.putImageData(row, 0, 0);
-
-    ctx.fillStyle = 'rgba(255,255,255,.7)';
-    ctx.font = Math.max(10, Math.round(w / 65)) + 'px ui-monospace, monospace';
-    ctx.fillText('M', Math.round(mark * w) + 5, 14);
-    ctx.fillText('S', Math.round(space * w) + 5, 14);
+    // dashed guides, as on the TFT
+    var marks = [frame.markHz];
+    if (!frame.cw) marks.push(frame.spaceHz);
+    ctx.fillStyle = 'rgba(255,255,255,.55)';
+    marks.forEach(function (hz) {
+      var mx = Math.round(freqX(frame, hz, w));
+      if ((frame.seq || 0) % 3 === 0 && mx >= 0 && mx < w) ctx.fillRect(mx, 0, 1, rowH);
+    });
   }
 
-  function animateRttyMonitor(timestamp) {
+  function applySpectrum(data) {
+    lastSpectrum = data;
+    lastSpectrumAt = Date.now();
+    var badge = document.getElementById('rttyDataBadge');
+    badge.textContent = data.signal ? '● Live · signal' : '● Live';
+    document.getElementById('rttyMark').textContent = data.markHz + ' Hz';
+    document.getElementById('rttySpace').textContent = data.cw ? '—' : data.spaceHz + ' Hz';
+    var q = Number(data.quality) || 0;
+    document.getElementById('rttySnr').textContent =
+      data.decoder ? (q > 0 ? (10 * Math.log10(q)).toFixed(1) + ' dB' : '—') : 'decoder off';
+    document.getElementById('rttySync').textContent =
+      !data.decoder ? '—' : (data.signal ? 'Open' : 'Closed');
+    document.getElementById('rttyTune').textContent =
+      data.tuneHz === null || data.tuneHz === undefined ? '—' :
+      (data.tuneHz > 0 ? '+' : '') + data.tuneHz + ' Hz';
+    document.getElementById('dec1Quality').textContent =
+      'framing errors ' + (data.framingErrors || 0);
+    document.getElementById('waterfallRange').textContent =
+      data.lowHz + '–' + data.highHz + ' Hz · newest at top';
     var tabVisible = document.getElementById('tab-rtty').classList.contains('active');
-    if (tabVisible && !rttyPaused) {
-      rttyPhase += .025;
-      drawTuningPattern();
-      if (timestamp - lastWaterfallAt >= 55) {
-        drawWaterfallRow();
-        lastWaterfallAt = timestamp;
-      }
-      document.getElementById('rttySnr').textContent = (18.2 + Math.sin(rttyPhase * .7) * 1.3).toFixed(1) + ' dB';
+    if (tabVisible && !rttyPaused && Array.isArray(data.bins)) {
+      drawSpectrum(data);
+      addWaterfallRow(data);
     }
-    window.requestAnimationFrame(animateRttyMonitor);
   }
+
+  function applyRxText(data) {
+    if (typeof data.text !== 'string' || data.text.length === 0) return;
+    var el = document.getElementById('decoderText1');
+    var atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+    var text = el.textContent + data.text.replace(/\r\n?/g, '\n');
+    if (text.length > RX_TEXT_MAX) text = text.slice(text.length - RX_TEXT_MAX);
+    el.textContent = text;
+    if (atBottom) el.scrollTop = el.scrollHeight;
+  }
+
+  // Mark the view stale when frames stop (ADC not running, or the TFT task
+  // not publishing).
+  setInterval(function () {
+    if (lastSpectrumAt && Date.now() - lastSpectrumAt > 3000) {
+      document.getElementById('rttyDataBadge').textContent = '● No audio data';
+    }
+  }, 1000);
 
   function applyDecoderVisibility(visible) {
     decoderToggle.checked = visible;
@@ -1154,9 +1197,7 @@
   });
   document.getElementById('decoderClear').addEventListener('click', function () {
     document.getElementById('decoderText1').textContent = '';
-    document.getElementById('decoderText2').textContent = '';
   });
-  window.requestAnimationFrame(animateRttyMonitor);
 
   // ---- system info (one-shot, refreshed occasionally) ----
   function loadSystem() {
@@ -1278,6 +1319,8 @@
       try { data = JSON.parse(evt.data); } catch (e) { return; }
       if (data.type === 'status') applyStatus(data);
       else if (data.type === 'adc') applyAdc(data);
+      else if (data.type === 'spectrum') applySpectrum(data);
+      else if (data.type === 'rx') applyRxText(data);
       else if (data.type === 'heartbeat') {
         document.getElementById('sysHeap').textContent = Math.round(data.heapFree / 1024) + ' KB';
         document.getElementById('sysLink').textContent = data.linkUp ? 'up' : 'down';

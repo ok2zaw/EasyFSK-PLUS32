@@ -6,6 +6,7 @@
 #include "McpIo.h"
 #include "Pins.h"
 #include "RxDecoder.h"
+#include "RxFeed.h"
 #include "TxManager.h"
 #include "Version.h"
 
@@ -568,6 +569,27 @@ void drawSplash(const Event &e) {
   s_tft.print(buf);
 }
 
+// Same frame for the web interface (no second FFT there).
+void publishFrame() {
+  RxFeed::Spectrum f;
+  f.lowHz = static_cast<uint16_t>(s_scene.low);
+  f.highHz = static_cast<uint16_t>(s_scene.high);
+  f.markHz = static_cast<uint16_t>(s_scene.mark);
+  f.spaceHz = s_scene.cw ? 0 : static_cast<uint16_t>(s_scene.space);
+  f.cw = s_scene.cw;
+  f.decoderActive = RxDecoder::active();
+  f.signal = RxDecoder::signalPresent();
+  f.quality = RxDecoder::quality();
+  f.framingErrors = RxDecoder::framingErrors();
+  f.tuneValid = s_tuneValid;
+  f.tuneHz = static_cast<int16_t>(lroundf(s_tuneHz));
+  static_assert(RxFeed::SPECTRUM_BINS == kBins, "web and TFT use the same bins");
+  for (int16_t x = 0; x < kBins; ++x) {
+    f.level[x] = static_cast<uint8_t>((s_db[x] + 60) * 255 / 60);
+  }
+  RxFeed::publishSpectrum(f);
+}
+
 // --- Model updates -------------------------------------------------------------------
 
 void setStatus(const char *status) {
@@ -731,7 +753,10 @@ void displayTask(void *) {
     if (now - s_lastFrameMs >= kFrameMs) {
       s_lastFrameMs = now;
       s_haveAudio = makeSpectrum();
-      if (s_haveAudio) updateTuning();
+      if (s_haveAudio) {
+        updateTuning();
+        publishFrame();
+      }
       const bool sig = RxDecoder::signalPresent();
       if (sig != s_lastSignal) {
         s_lastSignal = sig;
