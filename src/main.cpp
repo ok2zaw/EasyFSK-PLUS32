@@ -58,7 +58,8 @@ void setup() {
 
   Serial.begin(9600); // matches the AVR original's serialSpeed, 8-N-1
 
-  if (!LittleFS.begin(true)) { // true = format on first boot / mount failure
+  // Label must match partitions.csv; the library default is "spiffs".
+  if (!LittleFS.begin(true, "/littlefs", 10, "littlefs")) { // true = format on first boot / mount failure
     Serial.println(F("LittleFS mount failed"));
   }
 

@@ -75,6 +75,18 @@
 #define TFT_SPI_HZ 4000000   // user-verified 4MHz / mode 3 / inversion off
 #define TFT_INVERT false
 
+#ifdef TFT_LEGACY_WIRING
+// Bench-only build (env:impero32_tft_legacy): the standalone demo wiring
+// from docs/tft-test.md, DIN 32 / D/C 33 / RES 15. These GPIOs are I2C and
+// UART2 TX in the target design, so this build starts neither the MCP23017
+// nor UART2; TX is refused (KEY ERR) because the key router is absent.
+#undef TFT_MOSI_PIN
+#undef TFT_DC_PIN
+#define TFT_MOSI_PIN 32
+#define TFT_DC_PIN 33
+#define TFT_RST_GPIO 15 // direct GPIO reset instead of MCP GPA7
+#endif
+
 // --- I2C bus: MCP23017 (and future digipots) --------------------------------
 //
 // Off the ESP32's usual default I2C pins because GPIO21/22 are used by the

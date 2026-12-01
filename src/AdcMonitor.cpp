@@ -76,12 +76,12 @@ bool configureDma() {
   adc_digi_pattern_config_t pattern = {};
   pattern.atten = ADC_ATTEN_DB_12;
   pattern.channel = kAudioChannel;
-  pattern.unit = ADC_UNIT_1;
-  pattern.bit_width = ADC_WIDTH_BIT_12;
+  pattern.unit = 0; // unit INDEX (0 = ADC1), not the ADC_UNIT_1 enum value
+  pattern.bit_width = SOC_ADC_DIGI_MAX_BITWIDTH; // ESP32 checks for the literal 12, not ADC_WIDTH_BIT_12
 
   adc_digi_configuration_t config = {};
-  config.conv_limit_en = false;
-  config.conv_limit_num = 0;
+  config.conv_limit_en = true; // required on ESP32 (IDF 4.4 adc_dma example)
+  config.conv_limit_num = 250;
   config.pattern_num = 1;
   config.adc_pattern = &pattern;
   config.sample_freq_hz = kSampleRateHz;

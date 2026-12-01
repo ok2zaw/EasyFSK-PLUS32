@@ -114,6 +114,10 @@ void serviceTask(void *) {
 } // namespace
 
 bool begin() {
+#ifdef TFT_LEGACY_WIRING
+  Serial.println(F("MCP23017: not started (TFT legacy wiring uses GPIO32/33)"));
+  return false;
+#endif
   if (s_mutex == nullptr) s_mutex = xSemaphoreCreateMutex();
   if (s_mutex == nullptr) return false;
 

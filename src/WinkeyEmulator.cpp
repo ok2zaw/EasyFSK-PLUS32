@@ -508,6 +508,10 @@ void pollCw() {
 }
 
 void openSerial2ForMode(Uart2Mode mode) {
+#ifdef TFT_LEGACY_WIRING
+  (void)mode;
+  return; // GPIO15 drives the TFT reset in this bench build
+#endif
   if (s_serial2Up) Serial2.end();
   if (mode == Uart2Mode::Cw) {
     Serial2.begin(1200, SERIAL_8N2, UART2_RX_PIN, UART2_TX_PIN);

@@ -98,6 +98,7 @@ char s_source[8] = "";
 bool s_markKnown = false;
 bool s_markHigh = true;
 char s_status[12] = "RX";
+uint32_t s_errorUntilMs = 0;
 char s_lines[TEXT_LINES][TEXT_COLS + 1] = {};
 uint8_t s_line = 0;
 uint8_t s_col = 0;
@@ -270,6 +271,8 @@ void handle(const Event &e) {
       break;
     case EventType::Status:
       copyText(s_status, sizeof(s_status), e.text);
+      // Error messages are transient; pollTxStatus() restores the real state.
+      s_errorUntilMs = statusColor(s_status) == C_ERR ? millis() + 3000 : 0;
       drawBadge();
       break;
     case EventType::Header:
@@ -308,6 +311,12 @@ void pollLevel(uint32_t nowMs) {
 
 void pollTxStatus() {
   const TxManager::Status st = TxManager::getStatus();
+  if (s_errorUntilMs != 0 && static_cast<int32_t>(millis() - s_errorUntilMs) >= 0) {
+    s_errorUntilMs = 0;
+    copyText(s_status, sizeof(s_status),
+             st.inhibited ? "INHIBIT" : (st.pttActive ? "TX" : "RX"));
+    drawBadge();
+  }
   if (st.revision == s_statusRevision) return;
   s_statusRevision = st.revision;
   if (st.bufferPending != s_pendingShown) {
@@ -336,6 +345,16 @@ void pollNetwork() {
 // --- Task ----------------------------------------------------------------------
 
 void resetPanel() {
+#ifdef TFT_RST_GPIO
+  digitalWrite(TFT_RST_GPIO, HIGH);
+  pinMode(TFT_RST_GPIO, OUTPUT);
+  vTaskDelay(pdMS_TO_TICKS(20));
+  digitalWrite(TFT_RST_GPIO, LOW);
+  vTaskDelay(pdMS_TO_TICKS(20));
+  digitalWrite(TFT_RST_GPIO, HIGH);
+  vTaskDelay(pdMS_TO_TICKS(150));
+  return;
+#endif
   // TFT RST is on MCP GPA7. Without the MCP, init() still sends SWRESET.
   constexpr uint16_t rst = static_cast<uint16_t>(1u << MCP_TFT_RST);
   if (McpIo::writeOutputs(rst, 0, 100)) {
