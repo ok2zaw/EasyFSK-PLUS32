@@ -28,4 +28,10 @@ constexpr uint32_t AUDIO_TAP_RATE_HZ = 10000;
 // until enough samples exist or when no new data arrived for 500 ms.
 bool copyRecentSamples(uint16_t *out, uint16_t count);
 
+// Sequential reader for a consumer that needs every sample (RTTY decoder).
+// `cursor` counts samples since boot; start with 0. Copies up to maxCount
+// samples after `cursor` and advances it. A reader that fell more than
+// ~300 ms behind is moved forward and `lost` (if given) adds the skip.
+uint16_t readSamples(uint32_t &cursor, uint16_t *out, uint16_t maxCount, uint32_t *lost = nullptr);
+
 } // namespace AdcMonitor

@@ -23,12 +23,14 @@
 //   header    "EasyFSK PLUS", RTTY|CW / RX|TX, status badge RX/TX/INHIBIT/KEY ERR
 //   row 2     Mark/Space tones (RTTY) or CW pitch, speed by mode (baud and
 //             shift, or WPM), RX input level bar (red while clipping)
-//   row 3     last TX source and polarity, pending buffer, IP / NO AUDIO
+//   row 3     RX: RTTY tuning error (TUNE +/-Hz, from FFT peaks while the
+//             decoder squelch is open); TX: source, polarity, pending
+//             buffer; IP address or NO AUDIO on the right
 //   spectrum  real 1024-point FFT of the GPIO34 RX audio (10 kHz, 9.77 Hz
 //             bins) with tuning guides; the scene follows rxMonitorMode
 //   waterfall 60 rows with dashed tuning guides
-//   text      TX characters while transmitting (+5 s), else RX text; RX
-//             text stays empty until a decoder exists
+//   text      TX characters while transmitting (+5 s), else RTTY text
+//             decoded by RxDecoder (SIG = squelch open)
 // ---------------------------------------------------------------------------
 
 namespace StatusDisplay {
@@ -57,6 +59,9 @@ void resetTxLine();
 // Appends one character that actually started transmitting. Printable
 // ASCII only; CR/LF become a single space. Called from TxManager's task.
 void appendTxChar(uint8_t asciiByte);
+
+// Appends one decoded RX character (RxDecoder task). Same filtering.
+void appendRxChar(uint8_t asciiByte);
 
 // Diagnostics: events dropped because the display queue was full.
 uint32_t droppedEvents();

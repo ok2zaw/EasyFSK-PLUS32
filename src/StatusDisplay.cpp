@@ -5,6 +5,7 @@
 #include "ConfigStore.h"
 #include "McpIo.h"
 #include "Pins.h"
+#include "RxDecoder.h"
 #include "TxManager.h"
 #include "Version.h"
 
@@ -28,7 +29,7 @@ namespace {
 
 // --- Events (producer side: any task; consumer: display task only) --------
 
-enum class EventType : uint8_t { Splash, Status, Header, NewLine, TxChar };
+enum class EventType : uint8_t { Splash, Status, Header, NewLine, TxChar, RxChar };
 
 struct Event {
   EventType type;
@@ -140,6 +141,10 @@ uint8_t s_levelPct = 0;
 uint32_t s_clipEvents = 0;
 uint32_t s_clipUntilMs = 0;
 bool s_haveAudio = false;
+bool s_tuneValid = false;
+float s_tuneHz = 0;
+bool s_row3Tx = false; // row 3 currently shows the TX details
+bool s_lastSignal = false;
 
 char s_rxText[kTextColumns + 1] = {};
 char s_txText[kTextColumns + 1] = {};
@@ -253,6 +258,49 @@ bool makeSpectrum() {
   }
   s_waterHead = (s_waterHead + 1) % kWaterHeight;
   return true;
+}
+
+// Strongest FFT bin within +/-60 Hz of `hz`, refined by parabolic
+// interpolation of the log power. Returns the offset in Hz and its power.
+float peakOffset(float hz, float &power) {
+  const float binHz = kSampleRate / kSamples;
+  int first = static_cast<int>((hz - 60) / binHz);
+  int last = static_cast<int>((hz + 60) / binHz) + 1;
+  if (first < 2) first = 2;
+  if (last > kSamples / 2 - 2) last = kSamples / 2 - 2;
+  int best = first;
+  power = 0;
+  for (int k = first; k <= last; ++k) {
+    const float p = s_real[k] * s_real[k] + s_imag[k] * s_imag[k];
+    if (p > power) {
+      power = p;
+      best = k;
+    }
+  }
+  auto logPower = [](int k) {
+    return logf(s_real[k] * s_real[k] + s_imag[k] * s_imag[k] + 1e-20f);
+  };
+  const float a = logPower(best - 1), b = logPower(best), c = logPower(best + 1);
+  const float denom = a - 2 * b + c;
+  const float delta = denom < 0 ? clampFloat(0.5f * (a - c) / denom, -0.5f, 0.5f) : 0;
+  return (best + delta) * binHz - hz;
+}
+
+// RTTY tuning error from the latest FFT, only while the decoder squelch is
+// open (otherwise noise peaks would be measured).
+void updateTuning() {
+  if (s_scene.cw || !RxDecoder::active() || !RxDecoder::signalPresent()) {
+    s_tuneValid = false;
+    return;
+  }
+  float markPower = 0, spacePower = 0;
+  const float markOffset = peakOffset(s_scene.mark, markPower);
+  const float spaceOffset = peakOffset(s_scene.space, spacePower);
+  const float sum = markPower + spacePower;
+  if (sum <= 0) return;
+  const float offset = (markOffset * markPower + spaceOffset * spacePower) / sum;
+  s_tuneHz = s_tuneValid ? s_tuneHz + (offset - s_tuneHz) * 0.3f : offset;
+  s_tuneValid = true;
 }
 
 void preparePalette() {
@@ -386,17 +434,41 @@ void drawHeader(uint32_t now) {
   s_tft.fillRect(263, 30, level, 7, clip ? C_CLIP : kTheme.mark);
   s_tft.fillRect(263 + level, 30, 47 - level, 7, kTheme.grid);
 
-  // Row 44: last TX source/polarity, pending buffer, LAN / audio state.
-  if (s_txSource[0] != '\0') {
-    snprintf(label, sizeof(label), "TX %-4s", s_txSource);
-    text(8, 44, s_txActive ? kTheme.space : kTheme.muted, label);
-    const bool cwSource = strcmp(s_txSource, "CWK") == 0;
-    text(62, 44, kTheme.muted, cwSource ? "      " : (s_txMarkHigh ? "MARK H" : "MARK L"));
+  // Row 44: while receiving the RTTY tuning indicator (as in the demo),
+  // while transmitting the TX source, polarity and pending buffer. The
+  // IP address (or NO AUDIO) stays on the right.
+  const bool txRow = s_txActive;
+  if (txRow != s_row3Tx) {
+    s_tft.fillRect(28, 43, 194, 10, kTheme.background);
+    s_row3Tx = txRow;
   }
-  snprintf(label, sizeof(label), "BUF %3u", static_cast<unsigned>(s_pending > 999 ? 999 : s_pending));
-  text(110, 44, s_pending ? kTheme.text : kTheme.muted, label);
-  snprintf(label, sizeof(label), "%19s", s_haveAudio ? s_net : "NO AUDIO");
-  text(314 - 19 * 6, 44, s_haveAudio ? kTheme.muted : C_WARN, label);
+  if (txRow) {
+    snprintf(label, sizeof(label), "TX %-4s", s_txSource);
+    text(28, 44, kTheme.space, label);
+    const bool cwSource = strcmp(s_txSource, "CWK") == 0;
+    text(76, 44, kTheme.muted, cwSource ? "      " : (s_txMarkHigh ? "MARK H" : "MARK L"));
+    snprintf(label, sizeof(label), "BUF %3u",
+             static_cast<unsigned>(s_pending > 999 ? 999 : s_pending));
+    text(124, 44, s_pending ? kTheme.text : kTheme.muted, label);
+  } else if (!s_scene.cw) {
+    const int error = static_cast<int>(lroundf(s_tuneHz));
+    if (s_tuneValid) {
+      snprintf(label, sizeof(label), "TUNE %+4d Hz", error);
+    } else {
+      snprintf(label, sizeof(label), "TUNE   -- Hz");
+    }
+    text(28, 44, s_tuneValid && abs(error) <= 10 ? kTheme.good : kTheme.muted, label);
+    // Scale: +/-48 px = +/-48 Hz, the decoder's usable range is about +/-40 Hz.
+    s_tft.fillRect(105, 43, 110, 9, kTheme.background);
+    s_tft.drawFastHLine(108, 47, 104, kTheme.grid);
+    s_tft.drawFastVLine(160, 43, 9, kTheme.muted);
+    if (s_tuneValid) {
+      const int16_t cursor = 160 + static_cast<int16_t>(clampFloat(s_tuneHz, -48, 48));
+      s_tft.fillTriangle(cursor - 3, 43, cursor + 3, 43, cursor, 47, kTheme.mark);
+    }
+  }
+  snprintf(label, sizeof(label), "%15s", s_haveAudio ? s_net : "NO AUDIO");
+  text(314 - 15 * 6, 44, s_haveAudio ? kTheme.muted : C_WARN, label);
 }
 
 void drawFooter() {
@@ -408,8 +480,9 @@ void drawFooter() {
   s_tft.print(s_showingTx ? "TX" : "RX");
   s_tft.setTextColor(kTheme.muted, kTheme.panel);
   s_tft.setCursor(6, 228);
-  // RX text needs the (not yet implemented) decoder.
-  s_tft.print(s_showingTx ? "   " : "-- ");
+  // RX: SIG while the decoder squelch is open, -- without an RTTY decoder.
+  s_tft.print(s_showingTx ? "   "
+                          : (!RxDecoder::active() ? "-- " : (RxDecoder::signalPresent() ? "SIG" : "   ")));
   char padded[kTextColumns + 1];
   snprintf(padded, sizeof(padded), "%-23s", line);
   s_tft.setTextSize(2);
@@ -524,6 +597,9 @@ void handle(const Event &e) {
       break;
     case EventType::TxChar:
       appendChar(s_txText, s_txCount, e.ch);
+      break;
+    case EventType::RxChar:
+      appendChar(s_rxText, s_rxCount, e.ch);
       break;
   }
 }
@@ -654,6 +730,12 @@ void displayTask(void *) {
     if (now - s_lastFrameMs >= kFrameMs) {
       s_lastFrameMs = now;
       s_haveAudio = makeSpectrum();
+      if (s_haveAudio) updateTuning();
+      const bool sig = RxDecoder::signalPresent();
+      if (sig != s_lastSignal) {
+        s_lastSignal = sig;
+        s_footerDirty = true;
+      }
       drawHeader(now);
       if (s_haveAudio) {
         drawSpectrum();
@@ -732,6 +814,13 @@ void refreshLine1(const char *callsign, const char *sourceLabel, bool markHigh) 
 void resetTxLine() {
   Event e{};
   e.type = EventType::NewLine;
+  post(e);
+}
+
+void appendRxChar(uint8_t asciiByte) {
+  Event e{};
+  e.type = EventType::RxChar;
+  e.ch = asciiByte;
   post(e);
 }
 

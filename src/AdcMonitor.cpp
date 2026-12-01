@@ -154,6 +154,20 @@ bool copyRecentSamples(uint16_t *out, uint16_t count) {
   return true;
 }
 
+uint16_t readSamples(uint32_t &cursor, uint16_t *out, uint16_t maxCount, uint32_t *lost) {
+  const uint32_t end = s_tapWritten;
+  if (cursor == 0 || end - cursor > kTapSize - 1024) {
+    const uint32_t resync = end > 1024 ? end - 1024 : 0;
+    if (cursor != 0 && lost != nullptr) *lost += resync - cursor;
+    cursor = resync;
+  }
+  uint32_t available = end - cursor;
+  if (available > maxCount) available = maxCount;
+  for (uint32_t i = 0; i < available; ++i) out[i] = s_tap[(cursor + i) & (kTapSize - 1)];
+  cursor += available;
+  return static_cast<uint16_t>(available);
+}
+
 Snapshot getSnapshotPeek() {
   Snapshot snapshot;
   portENTER_CRITICAL(&s_snapshotMux);

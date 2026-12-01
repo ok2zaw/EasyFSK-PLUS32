@@ -21,6 +21,7 @@
 #include "CwTimer.h"
 #include "TciAfsk.h"
 #include "AdcMonitor.h"
+#include "RxDecoder.h"
 #include "TxManager.h"
 #include "SerialControl.h"
 #include "WinkeyEmulator.h"
@@ -96,6 +97,7 @@ void setup() {
   SerialControl::begin();
   WinkeyEmulator::begin(cfg); // owns UART2 -- see the design doc's "UART1/UART2 split"
   AdcMonitor::begin();
+  RxDecoder::begin();
   WebInterface::begin();
 
   bool inhibited = (digitalRead(CPU_INH_PIN) == LOW);

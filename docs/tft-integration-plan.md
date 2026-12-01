@@ -237,7 +237,7 @@ bring-up prostředí; nepřepsat jeho provizorní piny bez označení verze.
 | 4 | Kód hotový (`KeyRouter`, sdílený `KEY_DATA_PIN`), čekají měření analyzátorem |
 | 2 | Na desce ověřeno 1. 12. 2026 se zapojením z dema (`impero32_tft_legacy`, s Ethernetem); cílové piny čekají |
 | 5 | Na desce ověřeno (legacy zapojení): rozložení z dema, stav, zdroj TX, polarita, úroveň IN s CLIP, rychlost podle módu, TX text, IP |
-| 6 | Částečně: skutečné spektrum a vodopád z ADC na TFT (1024 bodů, 10 kHz); spektrum ve webu a RX dekodér chybí |
+| 6 | Částečně: spektrum a vodopád z ADC na TFT (1024 bodů, 10 kHz), RTTY dekodér (`RttyDemod`/`RxDecoder`) s RX textem a ukazatelem TUNE; spektrum ve webu a CW dekodér chybí; dekodér čeká na zkoušku se skutečným signálem |
 | 7 | Nezahájeno |
 
 Odchylky a doplnění proti textu plánu:
@@ -249,7 +249,18 @@ Odchylky a doplnění proti textu plánu:
 - Bez odpovědi MCP se každá TX relace odmítne (`KEY ERR` na TFT, UART1
   dostane `cmd:`). MCP nepřipojené při startu se za běhu znovu nehledá.
 - TFT převzal design dema (tmavý motiv, textový řádek). Titulek „EasyFSK PLUS“.
-  RX text zůstává prázdný, dokud nebude dekodér; řádek TUNE z dema vynechán.
+  RX text plní RTTY dekodér; řádek pod záhlavím ukazuje při příjmu TUNE
+  (odchylka špiček Mark/Space ve FFT, jen při otevřené šumové bráně) a při
+  vysílání zdroj, polaritu a buffer.
+
+RTTY dekodér (`RttyDemod`, nativní test `test_rtty_demod`): směšování obou
+tónů do základního pásma, integrace přes jeden bit, rozhodnutí poměrem
+amplitud, rámec 5N1.5 se start/stop kontrolou, Baudot s USOS. Šumová brána
+porovnává výkon tónů se dvěma referenčními filtry o shift níž a výš.
+Simulace (10 kHz, 45,45 Bd): bez chyb do přibližně 10 dB SNR v pásmu
+3 kHz, rozladění do ±40 Hz; 60 s samotného šumu bez falešného znaku.
+Polarita příjmu je pevná (Mark = 2125 Hz, nižší tón); přepínač REV zatím
+chybí.
 
 Zjištění z desky (1. 12. 2026):
 
