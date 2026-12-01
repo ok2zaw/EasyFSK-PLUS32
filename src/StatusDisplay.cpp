@@ -1,6 +1,8 @@
 #include "StatusDisplay.h"
 
 #include "AdcMonitor.h"
+#include "Config.h"
+#include "ConfigStore.h"
 #include "McpIo.h"
 #include "Pins.h"
 #include "TxManager.h"
@@ -12,7 +14,13 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
+#include <math.h>
 #include <cstring>
+
+// Screen design taken over from the standalone TFT demo (TftSpectrumDemo,
+// docs/tft-test.md: dark theme, text layout), fed with real data: the RX
+// audio FFT comes from AdcMonitor's decimated GPIO34 tap, status and TX text
+// from TxManager, tones/speed from the configuration.
 
 namespace StatusDisplay {
 
@@ -49,8 +57,9 @@ void copyText(char *dst, size_t size, const char *src) {
 
 // --- Panel -----------------------------------------------------------------
 
-// Dedicated write-only SPI bus (HSPI peripheral, GPIO-matrix pins).
-SPIClass s_spi(HSPI);
+// Write-only SPI bus on the global SPI object (VSPI peripheral) with
+// GPIO-matrix pins -- the same setup as the verified standalone demo.
+SPIClass &s_spi = SPI;
 
 // ST7789::init() calls the virtual begin() with its own default clock;
 // override it so the init commands also use the verified 4 MHz.
@@ -62,66 +71,231 @@ class Panel : public Adafruit_ST7789 {
 
 Panel s_tft;
 
-// --- Layout and colours (dark theme) ---------------------------------------
+// --- Geometry (same as the demo's text layout) ---------------------------------
 
-constexpr int16_t W = 320;
-constexpr int16_t H = 240;
+constexpr uint16_t kSamples = 1024;
+constexpr float kSampleRate = AdcMonitor::AUDIO_TAP_RATE_HZ;
+constexpr float kPi = 3.14159265358979323846f;
+constexpr int16_t kLeft = 28;
+constexpr int16_t kWidth = 284;
+constexpr int16_t kBins = kWidth / 2;
+constexpr int16_t kPlotTop = 57;
+constexpr int16_t kPlotHeight = 67;
+constexpr int16_t kWaterTop = 145;
+constexpr int16_t kWaterHeight = 60;
+constexpr int16_t kTextTop = 211;
+constexpr uint8_t kTextColumns = 23;
+constexpr uint32_t kFrameMs = 100; // target; SPI time sets the real rate
+constexpr uint32_t kTxTextHoldMs = 5000;
 
-constexpr uint16_t C_BG = 0x0000;
-constexpr uint16_t C_PANEL = 0x18E3;  // dark grey
-constexpr uint16_t C_TEXT = 0xFFFF;
-constexpr uint16_t C_DIM = 0x8410;    // mid grey
-constexpr uint16_t C_ACCENT = 0x07FF; // cyan
-constexpr uint16_t C_RX = 0x03E0;     // dark green
-constexpr uint16_t C_TX = 0xB800;     // red
-constexpr uint16_t C_WARN = 0xFC00;   // orange
-constexpr uint16_t C_ERR = 0xA014;    // magenta
-constexpr uint16_t C_LVL_OK = 0x07E0;
-constexpr uint16_t C_LVL_HI = 0xFFE0;
-constexpr uint16_t C_LVL_CLIP = 0xF800;
+struct Theme {
+  uint16_t background, panel, grid, fill, text, muted, mark, space, accent, good;
+};
+constexpr Theme kTheme = {0x0000, 0x0842, 0x18C3, 0x0024, 0xBDF7,
+                          0x738E, 0x0618, 0xC3C0, 0xB420, 0x05C0};
+constexpr uint16_t C_RX = 0x03E0;
+constexpr uint16_t C_TX = 0xB800;
+constexpr uint16_t C_WARN = 0xFC00;
+constexpr uint16_t C_ERR = 0xA014;
+constexpr uint16_t C_CLIP = 0xF800;
 
-constexpr int16_t HEADER_H = 28;
-constexpr int16_t BADGE_X = 6, BADGE_Y = 34, BADGE_W = 196, BADGE_H = 62;
-constexpr int16_t INFO_X = 210, INFO_W = W - INFO_X - 6;
-constexpr int16_t LVL_Y = 104, LVL_X = 52, LVL_W = 212, LVL_H = 14;
-constexpr int16_t TEXT_LABEL_Y = 128;
-constexpr int16_t TEXT_Y = 140, TEXT_PITCH = 19;
-constexpr int16_t FOOTER_Y = 222;
+// --- FFT / waterfall buffers (static: no PSRAM, no framebuffer) ----------------
 
-constexpr uint8_t TEXT_LINES = 4;
-constexpr uint8_t TEXT_COLS = 26; // size-2 font: 12 px per character
+uint16_t s_raw[kSamples];
+float s_real[kSamples];
+float s_imag[kSamples];
+float s_window[kSamples];
+float s_db[kBins];
+uint8_t s_water[kWaterHeight][kBins];
+uint16_t s_palette[256];
+uint16_t s_spectrumFill[kPlotHeight];
+uint16_t s_spectrumTrace[kPlotHeight];
+uint16_t s_pixels[kWidth];
+int16_t s_previousY[kWidth];
+bool s_verticalGrid[kWidth];
+uint16_t s_waterHead = 0;
 
 // --- Display model (display task only) ---------------------------------------
 
-char s_callsign[8] = "";
-char s_source[8] = "";
-bool s_markKnown = false;
-bool s_markHigh = true;
+struct Scene {
+  bool cw = false;
+  float mark = 2125;
+  float space = 2295;
+  float low = 1500;
+  float high = 3000;
+};
+Scene s_scene;
+
+constexpr const char *kTitle = "EasyFSK PLUS";
+char s_speed[20] = "";
 char s_status[12] = "RX";
 uint32_t s_errorUntilMs = 0;
-char s_lines[TEXT_LINES][TEXT_COLS + 1] = {};
-uint8_t s_line = 0;
-uint8_t s_col = 0;
-
-uint8_t s_levelPx = 0;
+char s_txSource[8] = "";
+bool s_txMarkHigh = true;
+bool s_txActive = false;
+uint32_t s_txEndedMs = 0;
+uint16_t s_pending = 0;
+char s_net[24] = "LAN ...";
+uint8_t s_levelPct = 0;
 uint32_t s_clipEvents = 0;
 uint32_t s_clipUntilMs = 0;
-bool s_clipShown = false;
-uint32_t s_statusRevision = UINT32_MAX;
-uint16_t s_pendingShown = UINT16_MAX;
-char s_netShown[24] = "";
+bool s_haveAudio = false;
 
-// --- Drawing helpers ---------------------------------------------------------
+char s_rxText[kTextColumns + 1] = {};
+char s_txText[kTextColumns + 1] = {};
+uint8_t s_rxCount = 0;
+uint8_t s_txCount = 0;
+bool s_showingTx = false;
 
-void printAt(int16_t x, int16_t y, const char *text, uint16_t fg, uint16_t bg, uint8_t size) {
-  s_tft.setTextSize(size);
-  s_tft.setTextColor(fg, bg);
-  s_tft.setCursor(x, y);
-  s_tft.print(text);
+bool s_layoutDirty = true;
+bool s_footerDirty = true;
+uint32_t s_lastFrameMs = 0;
+uint32_t s_lastSlowMs = 0;
+
+float clampFloat(float value, float low, float high) {
+  return value < low ? low : (value > high ? high : value);
 }
 
-int16_t textWidth(const char *text, uint8_t size) {
-  return static_cast<int16_t>(strlen(text) * 6 * size);
+int16_t frequencyX(float hz) {
+  return kLeft + static_cast<int16_t>((hz - s_scene.low) * (kWidth - 1) /
+                                      (s_scene.high - s_scene.low));
+}
+
+bool inPlot(int16_t x) { return x >= kLeft && x < kLeft + kWidth; }
+
+// --- Text lines (same rolling 23-column behaviour as the demo) -------------------
+
+void appendChar(char *line, uint8_t &count, uint8_t ascii) {
+  if (ascii == '\r' || ascii == '\n') {
+    if (count == 0 || line[count - 1] == ' ') return;
+    ascii = ' ';
+  }
+  if (ascii < 0x20 || ascii > 0x7E) return;
+  if (ascii == ' ' && (count == 0 || line[count - 1] == ' ')) return;
+  if (count == kTextColumns) {
+    memmove(line, line + 1, kTextColumns - 1);
+    --count;
+  }
+  line[count++] = static_cast<char>(ascii);
+  line[count] = '\0';
+  s_footerDirty = true;
+}
+
+// --- Signal processing -------------------------------------------------------------
+
+void fft() {
+  // In-place radix-2 complex FFT. Imaginary input is zero for real audio.
+  for (uint16_t i = 1, j = 0; i < kSamples; ++i) {
+    uint16_t bit = kSamples >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      const float real = s_real[i];
+      const float imag = s_imag[i];
+      s_real[i] = s_real[j];
+      s_imag[i] = s_imag[j];
+      s_real[j] = real;
+      s_imag[j] = imag;
+    }
+  }
+  for (uint16_t length = 2; length <= kSamples; length <<= 1) {
+    const float angle = -2.0f * kPi / length;
+    const float stepReal = cosf(angle);
+    const float stepImag = sinf(angle);
+    for (uint16_t base = 0; base < kSamples; base += length) {
+      float wr = 1;
+      float wi = 0;
+      for (uint16_t j = 0; j < length / 2; ++j) {
+        const uint16_t a = base + j;
+        const uint16_t b = a + length / 2;
+        const float tr = wr * s_real[b] - wi * s_imag[b];
+        const float ti = wr * s_imag[b] + wi * s_real[b];
+        s_real[b] = s_real[a] - tr;
+        s_imag[b] = s_imag[a] - ti;
+        s_real[a] += tr;
+        s_imag[a] += ti;
+        const float nextWr = wr * stepReal - wi * stepImag;
+        wi = wr * stepImag + wi * stepReal;
+        wr = nextWr;
+      }
+    }
+  }
+}
+
+// Returns false when no fresh audio is available (ADC not running).
+bool makeSpectrum() {
+  if (!AdcMonitor::copyRecentSamples(s_raw, kSamples)) return false;
+  float mean = 0;
+  for (uint16_t i = 0; i < kSamples; ++i) mean += s_raw[i];
+  mean /= kSamples;
+  for (uint16_t i = 0; i < kSamples; ++i) {
+    // 12-bit ADC: half range (2048 counts) = 0 dBFS.
+    s_real[i] = (s_raw[i] - mean) / 2048.0f * s_window[i];
+    s_imag[i] = 0;
+  }
+  fft();
+  for (int16_t x = 0; x < kBins; ++x) {
+    const float low = s_scene.low + (s_scene.high - s_scene.low) * x / kBins;
+    const float high = s_scene.low + (s_scene.high - s_scene.low) * (x + 1) / kBins;
+    int first = static_cast<int>(low * kSamples / kSampleRate + 0.5f);
+    int last = static_cast<int>(high * kSamples / kSampleRate + 0.5f);
+    if (last <= first) last = first + 1;
+    float power = 0;
+    for (int bin = first; bin < last && bin < kSamples / 2; ++bin) {
+      const float p = s_real[bin] * s_real[bin] + s_imag[bin] * s_imag[bin];
+      if (p > power) power = p;
+    }
+    // Hann coherent-gain correction; amplitude is relative to ADC full scale.
+    s_db[x] = clampFloat(
+        10.0f * log10f(power * 16.0f / (static_cast<float>(kSamples) * kSamples) + 1.0e-12f),
+        -60.0f, 0.0f);
+    s_water[s_waterHead][x] = static_cast<uint8_t>((s_db[x] + 60) * 255 / 60);
+  }
+  s_waterHead = (s_waterHead + 1) % kWaterHeight;
+  return true;
+}
+
+void preparePalette() {
+  // Night palette of the demo: blue -> green -> yellow.
+  const uint8_t night[][3] = {{0, 0, 0}, {0, 0, 45}, {0, 35, 145},
+                              {0, 90, 95}, {0, 150, 35}, {85, 170, 0},
+                              {180, 185, 0}, {220, 205, 0}};
+  for (int i = 0; i < 256; ++i) {
+    const int scaled = i * 7;
+    const int a = scaled / 255;
+    const int b = a < 7 ? a + 1 : a;
+    const int fraction = scaled % 255;
+    uint8_t channels[3];
+    for (int c = 0; c < 3; ++c)
+      channels[c] = (night[a][c] * (255 - fraction) + night[b][c] * fraction) / 255;
+    s_palette[i] = s_tft.color565(channels[0], channels[1], channels[2]);
+  }
+  for (int y = 0; y < kPlotHeight; ++y) {
+    const uint16_t base = s_palette[255 - y * 205 / (kPlotHeight - 1)];
+    const int channels[] = {((base >> 11) & 31) * 255 / 31, ((base >> 5) & 63) * 255 / 63,
+                            (base & 31) * 255 / 31};
+    uint8_t fill[3], trace[3];
+    for (int c = 0; c < 3; ++c) {
+      fill[c] = channels[c] * 3 / 4;
+      trace[c] = channels[c] > 231 ? 255 : channels[c] + 24;
+    }
+    s_spectrumFill[y] = s_tft.color565(fill[0], fill[1], fill[2]);
+    s_spectrumTrace[y] = s_tft.color565(trace[0], trace[1], trace[2]);
+  }
+}
+
+// --- Drawing ----------------------------------------------------------------------
+
+void text(int16_t x, int16_t y, uint16_t color, const char *s) {
+  s_tft.setTextSize(1);
+  s_tft.setTextColor(color, kTheme.background);
+  s_tft.setCursor(x, y);
+  s_tft.print(s);
+}
+
+bool horizontalGrid(int16_t y) {
+  return y == 0 || y == (kPlotHeight - 1) / 3 || y == 2 * (kPlotHeight - 1) / 3 ||
+         y == kPlotHeight - 1;
 }
 
 uint16_t statusColor(const char *status) {
@@ -131,281 +305,364 @@ uint16_t statusColor(const char *status) {
   return C_ERR;
 }
 
-void drawHeader() {
-  s_tft.fillRect(0, 0, W, HEADER_H, C_PANEL);
-  printAt(6, 6, s_callsign[0] != '\0' ? s_callsign : "------", C_TEXT, C_PANEL, 2);
-  printAt(110, 6, s_source[0] != '\0' ? s_source : "READY", C_ACCENT, C_PANEL, 2);
-  const char *pol = !s_markKnown ? "" : (s_markHigh ? "MARK H" : "MARK L");
-  printAt(W - 6 - textWidth(pol, 2), 6, pol, C_DIM, C_PANEL, 2);
-}
-
 void drawBadge() {
   const uint16_t color = statusColor(s_status);
-  s_tft.fillRoundRect(BADGE_X, BADGE_Y, BADGE_W, BADGE_H, 8, color);
-  const uint8_t size = strlen(s_status) <= 3 ? 5 : 4;
-  const int16_t tw = textWidth(s_status, size);
-  const int16_t th = 8 * size;
-  printAt(BADGE_X + (BADGE_W - tw) / 2, BADGE_Y + (BADGE_H - th) / 2 + 1, s_status, C_TEXT,
-          color, size);
+  s_tft.fillRoundRect(262, 4, 52, 18, 4, color);
+  const int16_t w = static_cast<int16_t>(strlen(s_status) * 6);
+  s_tft.setTextSize(1);
+  s_tft.setTextColor(ST77XX_WHITE, color);
+  s_tft.setCursor(262 + (52 - w) / 2, 9);
+  s_tft.print(s_status);
 }
 
-void drawPending(uint16_t pending) {
-  s_tft.fillRect(INFO_X, BADGE_Y + 22, INFO_W, 24, C_BG);
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(pending));
-  printAt(INFO_X, BADGE_Y + 24, buf, pending ? C_TEXT : C_DIM, C_BG, 3);
+void drawTitle() {
+  s_tft.setTextSize(2);
+  s_tft.setTextColor(kTheme.text, kTheme.background);
+  s_tft.setCursor(8, 5);
+  s_tft.print(kTitle);
 }
 
-uint16_t levelColorAt(int16_t px) {
-  if (px >= LVL_W * 9 / 10) return C_LVL_CLIP;
-  if (px >= LVL_W * 7 / 10) return C_LVL_HI;
-  return C_LVL_OK;
-}
-
-// Draws only the part of the bar that changed, split at the colour zones.
-void drawLevel(uint8_t newPx) {
-  const int16_t from = s_levelPx < newPx ? s_levelPx : newPx;
-  const int16_t to = s_levelPx < newPx ? newPx : s_levelPx;
-  const bool growing = newPx > s_levelPx;
-  int16_t x = from;
-  while (x < to) {
-    int16_t zoneEnd = x < LVL_W * 7 / 10 ? LVL_W * 7 / 10 : (x < LVL_W * 9 / 10 ? LVL_W * 9 / 10 : LVL_W);
-    if (zoneEnd > to) zoneEnd = to;
-    s_tft.fillRect(LVL_X + 1 + x, LVL_Y + 1, zoneEnd - x, LVL_H - 2,
-                   growing ? levelColorAt(x) : C_BG);
-    x = zoneEnd;
-  }
-  s_levelPx = newPx;
-}
-
-void drawClip(bool show) {
-  const int16_t x = LVL_X + LVL_W + 8;
-  s_tft.fillRect(x, LVL_Y, W - x - 4, LVL_H, show ? C_LVL_CLIP : C_BG);
-  if (show) printAt(x + 6, LVL_Y + 4, "CLIP", C_TEXT, C_LVL_CLIP, 1);
-  s_clipShown = show;
-}
-
-void drawTextLine(uint8_t line) {
-  const int16_t y = TEXT_Y + line * TEXT_PITCH;
-  s_tft.fillRect(0, y, W, 16, C_BG);
-  printAt(4, y, s_lines[line], line == s_line ? C_TEXT : C_DIM, C_BG, 2);
-}
-
-void drawFooter(const char *net) {
-  s_tft.fillRect(0, FOOTER_Y, W, H - FOOTER_Y, C_PANEL);
-  printAt(6, FOOTER_Y + 6, net, C_TEXT, C_PANEL, 1);
-  const char *ver = FW_VERSION_SHORT;
-  printAt(W - 6 - textWidth(ver, 1), FOOTER_Y + 6, ver, C_DIM, C_PANEL, 1);
-}
-
-void drawMainScreen() {
-  s_tft.fillScreen(C_BG);
-  drawHeader();
+void drawLayout() {
+  s_tft.fillScreen(kTheme.background);
+  drawTitle();
   drawBadge();
-  printAt(INFO_X, BADGE_Y + 4, "TX BUFFER", C_DIM, C_BG, 1);
-  s_pendingShown = UINT16_MAX;
-  printAt(6, LVL_Y + 4, "RX LVL", C_DIM, C_BG, 1);
-  s_tft.drawRect(LVL_X, LVL_Y, LVL_W + 2, LVL_H, C_DIM);
-  s_levelPx = 0;
-  s_clipShown = false;
-  printAt(6, TEXT_LABEL_Y, "TX TEXT", C_DIM, C_BG, 1);
-  s_tft.drawFastHLine(52, TEXT_LABEL_Y + 3, W - 58, C_PANEL);
-  for (uint8_t i = 0; i < TEXT_LINES; ++i) drawTextLine(i);
-  s_netShown[0] = '\0';
-  drawFooter("LAN ...");
-  s_statusRevision = UINT32_MAX;
+  s_tft.drawFastHLine(8, 25, 304, kTheme.grid);
+  memset(s_verticalGrid, 0, sizeof(s_verticalGrid));
+  for (int i = 0; i < kWidth; ++i) s_previousY[i] = kPlotHeight - 1;
+  const int ticks = s_scene.cw ? 4 : 3;
+  for (int i = 0; i <= ticks; ++i) {
+    const int hz = static_cast<int>(s_scene.low + (s_scene.high - s_scene.low) * i / ticks);
+    const int16_t x = frequencyX(hz);
+    s_verticalGrid[x - kLeft] = true;
+    s_tft.drawFastVLine(x, kPlotTop, kPlotHeight, kTheme.grid);
+    s_tft.drawFastVLine(x, kPlotTop + kPlotHeight + 1, 3, kTheme.muted);
+    char label[12];
+    snprintf(label, sizeof(label), "%d", hz);
+    int16_t labelX = x - static_cast<int16_t>(strlen(label)) * 3;
+    if (labelX < 0) labelX = 0;
+    if (labelX + static_cast<int>(strlen(label)) * 6 > 319) labelX = 319 - strlen(label) * 6;
+    text(labelX, 130, kTheme.muted, label);
+  }
+  text(1, 44, kTheme.muted, "dBFS");
+  const char *levels[] = {"  0", "-20", "-40", "-60"};
+  for (int i = 0; i < 4; ++i) {
+    const int16_t y = kPlotTop + i * (kPlotHeight - 1) / 3;
+    s_tft.drawFastHLine(kLeft, y, kWidth, kTheme.grid);
+    text(2, y - (i == 0 ? 0 : 3), kTheme.muted, levels[i]);
+  }
+  text(8, 141, kTheme.muted, "t");
+  const int16_t arrowBottom = kWaterTop + kWaterHeight - 7;
+  s_tft.drawFastVLine(12, 154, arrowBottom - 154, kTheme.grid);
+  s_tft.fillTriangle(9, arrowBottom - 5, 15, arrowBottom - 5, 12, arrowBottom, kTheme.muted);
+  s_tft.fillRect(0, kTextTop, 320, 240 - kTextTop, kTheme.panel);
+  s_tft.drawFastHLine(8, kTextTop - 1, 304, kTheme.grid);
+  s_footerDirty = true;
+  s_layoutDirty = false;
+}
+
+void drawHeader(uint32_t now) {
+  char label[40];
+  // Row 0: scene and direction.
+  snprintf(label, sizeof(label), "%-10s", s_scene.cw ? (s_txActive ? "CW / TX" : "CW / RX")
+                                                     : (s_txActive ? "RTTY / TX" : "RTTY / RX"));
+  text(166, 11, s_txActive ? kTheme.space : kTheme.mark, label);
+
+  // Row 30: tones, speed (by mode) and input level.
+  if (s_scene.cw) {
+    snprintf(label, sizeof(label), "CW %4d", static_cast<int>(s_scene.mark));
+    text(8, 30, kTheme.mark, label);
+    text(60, 30, kTheme.muted, "       ");
+  } else {
+    snprintf(label, sizeof(label), "M %4d", static_cast<int>(s_scene.mark));
+    text(8, 30, kTheme.mark, label);
+    snprintf(label, sizeof(label), "S %4d", static_cast<int>(s_scene.space));
+    text(60, 30, kTheme.space, label);
+  }
+  snprintf(label, sizeof(label), "%-17s", s_speed);
+  text(112, 30, kTheme.text, label);
+  const bool clip = static_cast<int32_t>(s_clipUntilMs - now) > 0;
+  text(243, 30, clip ? C_CLIP : kTheme.muted, "IN");
+  const int16_t level = static_cast<int16_t>(s_levelPct * 47 / 100);
+  s_tft.fillRect(263, 30, level, 7, clip ? C_CLIP : kTheme.mark);
+  s_tft.fillRect(263 + level, 30, 47 - level, 7, kTheme.grid);
+
+  // Row 44: last TX source/polarity, pending buffer, LAN / audio state.
+  if (s_txSource[0] != '\0') {
+    snprintf(label, sizeof(label), "TX %-4s", s_txSource);
+    text(8, 44, s_txActive ? kTheme.space : kTheme.muted, label);
+    const bool cwSource = strcmp(s_txSource, "CWK") == 0;
+    text(62, 44, kTheme.muted, cwSource ? "      " : (s_txMarkHigh ? "MARK H" : "MARK L"));
+  }
+  snprintf(label, sizeof(label), "BUF %3u", static_cast<unsigned>(s_pending > 999 ? 999 : s_pending));
+  text(110, 44, s_pending ? kTheme.text : kTheme.muted, label);
+  snprintf(label, sizeof(label), "%19s", s_haveAudio ? s_net : "NO AUDIO");
+  text(314 - 19 * 6, 44, s_haveAudio ? kTheme.muted : C_WARN, label);
+}
+
+void drawFooter() {
+  const char *line = s_showingTx ? s_txText : s_rxText;
+  const uint16_t color = s_showingTx ? kTheme.space : kTheme.mark;
+  s_tft.setTextSize(1);
+  s_tft.setTextColor(color, kTheme.panel);
+  s_tft.setCursor(6, 215);
+  s_tft.print(s_showingTx ? "TX" : "RX");
+  s_tft.setTextColor(kTheme.muted, kTheme.panel);
+  s_tft.setCursor(6, 228);
+  // RX text needs the (not yet implemented) decoder.
+  s_tft.print(s_showingTx ? "   " : "-- ");
+  char padded[kTextColumns + 1];
+  snprintf(padded, sizeof(padded), "%-23s", line);
+  s_tft.setTextSize(2);
+  s_tft.setTextColor(kTheme.text, kTheme.panel);
+  s_tft.setCursor(30, 219);
+  s_tft.print(padded);
+  s_footerDirty = false;
+}
+
+void drawSpectrum() {
+  int16_t oldLeft = s_previousY[0];
+  int16_t newLeft = static_cast<int16_t>(-s_db[0] * (kPlotHeight - 1) / 60);
+  s_tft.startWrite();
+  for (int16_t x = 0; x < kWidth; ++x) {
+    const int16_t newY = static_cast<int16_t>(-s_db[x / 2] * (kPlotHeight - 1) / 60);
+    const int16_t oldY = s_previousY[x];
+    const int16_t traceTop = newY < newLeft ? newY : newLeft;
+    const int16_t traceBottom = newY > newLeft ? newY : newLeft;
+    const int16_t oldTop = oldY < oldLeft ? oldY : oldLeft;
+    const int16_t oldBottom = oldY > oldLeft ? oldY : oldLeft;
+    const int16_t top = traceTop < oldTop ? traceTop : oldTop;
+    const int16_t bottom = traceBottom > oldBottom ? traceBottom : oldBottom;
+    for (int16_t y = top; y <= bottom; ++y) {
+      s_pixels[y - top] =
+          y >= traceTop && y <= traceBottom
+              ? s_spectrumTrace[y]
+              : (y > newY ? s_spectrumFill[y]
+                          : (s_verticalGrid[x] || horizontalGrid(y) ? kTheme.grid
+                                                                    : kTheme.background));
+    }
+    s_tft.setAddrWindow(kLeft + x, kPlotTop + top, 1, bottom - top + 1);
+    s_tft.writePixels(s_pixels, bottom - top + 1);
+    s_previousY[x] = newY;
+    oldLeft = oldY;
+    newLeft = newY;
+  }
+  s_tft.endWrite();
+  const int16_t markX = frequencyX(s_scene.mark);
+  if (inPlot(markX)) s_tft.drawFastVLine(markX, kPlotTop, kPlotHeight, kTheme.mark);
+  if (!s_scene.cw) {
+    const int16_t spaceX = frequencyX(s_scene.space);
+    if (inPlot(spaceX)) s_tft.drawFastVLine(spaceX, kPlotTop, kPlotHeight, kTheme.space);
+  }
+}
+
+void drawWaterfall() {
+  const int16_t markX = frequencyX(s_scene.mark) - kLeft;
+  const int16_t spaceX = s_scene.cw ? -1 : frequencyX(s_scene.space) - kLeft;
+  s_tft.startWrite();
+  s_tft.setAddrWindow(kLeft, kWaterTop, kWidth, kWaterHeight);
+  for (int16_t y = 0; y < kWaterHeight; ++y) {
+    const int row = (s_waterHead + kWaterHeight - 1 - y) % kWaterHeight;
+    for (int16_t x = 0; x < kWidth; ++x) {
+      uint16_t color = s_palette[s_water[row][x / 2]];
+      if (y % 6 < 2 && x == markX) color = kTheme.mark;
+      if (y % 6 < 2 && x == spaceX) color = kTheme.space;
+      s_pixels[x] = color;
+    }
+    s_tft.writePixels(s_pixels, kWidth);
+  }
+  s_tft.endWrite();
 }
 
 void drawSplash(const Event &e) {
-  s_tft.fillScreen(C_BG);
-  printAt(40, 40, "EasyFSK-PLUS32", C_ACCENT, C_BG, 2);
-  printAt(40, 70, e.label[0] != '\0' ? e.label : "by QRO.CZ", C_TEXT, C_BG, 3);
-  printAt(40, 120, e.text, C_DIM, C_BG, 1);
+  s_tft.fillScreen(kTheme.background);
+  s_tft.setTextSize(2);
+  s_tft.setTextColor(kTheme.mark, kTheme.background);
+  s_tft.setCursor(40, 40);
+  s_tft.print(kTitle);
+  s_tft.setTextSize(3);
+  s_tft.setTextColor(kTheme.text, kTheme.background);
+  s_tft.setCursor(40, 70);
+  s_tft.print(e.label[0] != '\0' ? e.label : "by QRO.CZ");
+  text(40, 120, kTheme.muted, e.text);
   char buf[40];
+  s_tft.setTextSize(2);
+  s_tft.setTextColor(kTheme.text, kTheme.background);
   snprintf(buf, sizeof(buf), "PTT lead %u ms", static_cast<unsigned>(e.leadMs));
-  printAt(40, 150, buf, C_TEXT, C_BG, 2);
+  s_tft.setCursor(40, 150);
+  s_tft.print(buf);
   snprintf(buf, sizeof(buf), "PTT tail %u ms", static_cast<unsigned>(e.tailMs));
-  printAt(40, 174, buf, C_TEXT, C_BG, 2);
+  s_tft.setCursor(40, 174);
+  s_tft.print(buf);
 }
 
-// --- Text model --------------------------------------------------------------
+// --- Model updates -------------------------------------------------------------------
 
-void newLine() {
-  if (s_col == 0) return; // already at the start of an empty line
-  const uint8_t previous = s_line;
-  s_col = 0;
-  if (s_line + 1 < TEXT_LINES) {
-    s_line++;
-    s_lines[s_line][0] = '\0';
-    drawTextLine(previous); // dims the finished line
-    drawTextLine(s_line);
-    return;
-  }
-  // Scroll: oldest line goes, every line moves up by one.
-  for (uint8_t i = 0; i + 1 < TEXT_LINES; ++i) memcpy(s_lines[i], s_lines[i + 1], TEXT_COLS + 1);
-  s_lines[TEXT_LINES - 1][0] = '\0';
-  for (uint8_t i = 0; i < TEXT_LINES; ++i) drawTextLine(i);
-}
-
-void appendChar(uint8_t c) {
-  if (c == '\r' || c == '\n') {
-    if (s_col == 0 || s_lines[s_line][s_col - 1] == ' ') return;
-    c = ' ';
-  }
-  if (c < 0x20 || c > 0x7E) return;
-  if (s_col >= TEXT_COLS) newLine();
-  s_lines[s_line][s_col] = static_cast<char>(c);
-  s_lines[s_line][s_col + 1] = '\0';
-  s_tft.drawChar(4 + s_col * 12, TEXT_Y + s_line * TEXT_PITCH, static_cast<char>(c), C_TEXT,
-                 C_BG, 2);
-  s_col++;
+void setStatus(const char *status) {
+  copyText(s_status, sizeof(s_status), status);
+  // Error messages are transient; the polled TX state restores the badge.
+  s_errorUntilMs = statusColor(s_status) == C_ERR ? millis() + 3000 : 0;
+  if (!s_layoutDirty) drawBadge();
 }
 
 void handle(const Event &e) {
   switch (e.type) {
     case EventType::Splash:
-      copyText(s_callsign, sizeof(s_callsign), e.label);
       drawSplash(e);
       vTaskDelay(pdMS_TO_TICKS(2000)); // only this task waits; setup() goes on
-      drawMainScreen();
+      s_layoutDirty = true;
       break;
     case EventType::Status:
-      copyText(s_status, sizeof(s_status), e.text);
-      // Error messages are transient; pollTxStatus() restores the real state.
-      s_errorUntilMs = statusColor(s_status) == C_ERR ? millis() + 3000 : 0;
-      drawBadge();
+      setStatus(e.text);
       break;
     case EventType::Header:
-      copyText(s_callsign, sizeof(s_callsign), e.text);
-      copyText(s_source, sizeof(s_source), e.label);
-      s_markKnown = true;
-      s_markHigh = e.markHigh;
-      copyText(s_status, sizeof(s_status), "TX");
-      drawHeader();
-      drawBadge();
+      copyText(s_txSource, sizeof(s_txSource), e.label);
+      s_txMarkHigh = e.markHigh;
+      setStatus("TX");
       break;
     case EventType::NewLine:
-      newLine();
+      appendChar(s_txText, s_txCount, ' ');
       break;
     case EventType::TxChar:
-      appendChar(e.ch);
+      appendChar(s_txText, s_txCount, e.ch);
       break;
   }
 }
 
-// --- Polled values -------------------------------------------------------------
+void pollConfig() {
+  const Config cfg = ConfigStore::get();
 
-void pollLevel(uint32_t nowMs) {
-  const AdcMonitor::Snapshot snap = AdcMonitor::getSnapshotPeek();
-  const bool fresh = snap.valid && (nowMs - snap.updatedAtMs) < 1000;
-  const uint8_t px = fresh ? static_cast<uint8_t>((static_cast<uint16_t>(snap.levelPct) * LVL_W) / 100) : 0;
-  if (px != s_levelPx) drawLevel(px > LVL_W ? LVL_W : px);
-
-  if (snap.clipEvents != s_clipEvents) {
-    s_clipEvents = snap.clipEvents;
-    s_clipUntilMs = nowMs + 1000;
+  Scene scene;
+  scene.cw = cfg.rxMonitorMode == RxMonitorMode::Cw;
+  if (scene.cw) {
+    scene.mark = 700; // CW pitch guide
+    scene.space = 0;
+    scene.low = 400;
+    scene.high = 1200;
+    snprintf(s_speed, sizeof(s_speed), "%u WPM", static_cast<unsigned>(cfg.cwSpeedWpm));
+  } else {
+    scene.mark = cfg.tci.markHz;
+    scene.space = cfg.tci.spaceHz;
+    const float center = (scene.mark + scene.space) / 2;
+    scene.low = roundf((center - 750) / 100) * 100;
+    if (scene.low < 100) scene.low = 100;
+    scene.high = scene.low + 1500;
+    const int shift = abs(static_cast<int>(scene.space) - static_cast<int>(scene.mark));
+    snprintf(s_speed, sizeof(s_speed), "%.2f Bd %d Hz", cfg.baudRate, shift);
   }
-  const bool clip = static_cast<int32_t>(s_clipUntilMs - nowMs) > 0;
-  if (clip != s_clipShown) drawClip(clip);
-}
-
-void pollTxStatus() {
-  const TxManager::Status st = TxManager::getStatus();
-  if (s_errorUntilMs != 0 && static_cast<int32_t>(millis() - s_errorUntilMs) >= 0) {
-    s_errorUntilMs = 0;
-    copyText(s_status, sizeof(s_status),
-             st.inhibited ? "INHIBIT" : (st.pttActive ? "TX" : "RX"));
-    drawBadge();
-  }
-  if (st.revision == s_statusRevision) return;
-  s_statusRevision = st.revision;
-  if (st.bufferPending != s_pendingShown) {
-    s_pendingShown = st.bufferPending;
-    drawPending(st.bufferPending);
+  if (scene.cw != s_scene.cw || scene.mark != s_scene.mark || scene.space != s_scene.space) {
+    s_scene = scene;
+    memset(s_water, 0, sizeof(s_water));
+    s_layoutDirty = true;
   }
 }
 
 void pollNetwork() {
-  char net[24];
   if (!ETH.linkUp()) {
-    copyText(net, sizeof(net), "LAN down");
-  } else {
-    const IPAddress ip = ETH.localIP();
-    if (ip == IPAddress(0, 0, 0, 0)) {
-      copyText(net, sizeof(net), "LAN up, no IP");
-    } else {
-      snprintf(net, sizeof(net), "LAN %u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-    }
+    copyText(s_net, sizeof(s_net), "LAN down");
+    return;
   }
-  if (strcmp(net, s_netShown) == 0) return;
-  copyText(s_netShown, sizeof(s_netShown), net);
-  drawFooter(net);
+  const IPAddress ip = ETH.localIP();
+  if (ip == IPAddress(0, 0, 0, 0)) {
+    copyText(s_net, sizeof(s_net), "LAN no IP");
+  } else {
+    snprintf(s_net, sizeof(s_net), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+  }
 }
 
-// --- Task ----------------------------------------------------------------------
+void pollFast(uint32_t now) {
+  const TxManager::Status st = TxManager::getStatus();
+  if (st.txActive != s_txActive) {
+    s_txActive = st.txActive;
+    if (!s_txActive) s_txEndedMs = now;
+  }
+  s_pending = st.bufferPending;
+  const bool showTx = s_txActive || (s_txEndedMs != 0 && now - s_txEndedMs < kTxTextHoldMs);
+  if (showTx != s_showingTx) {
+    s_showingTx = showTx;
+    s_footerDirty = true;
+  }
+  if (s_errorUntilMs != 0 && static_cast<int32_t>(now - s_errorUntilMs) >= 0) {
+    s_errorUntilMs = 0;
+    copyText(s_status, sizeof(s_status), st.inhibited ? "INHIBIT" : (st.pttActive ? "TX" : "RX"));
+    if (!s_layoutDirty) drawBadge();
+  }
+
+  const AdcMonitor::Snapshot snap = AdcMonitor::getSnapshotPeek();
+  s_levelPct = snap.valid ? snap.levelPct : 0;
+  if (snap.clipEvents != s_clipEvents) {
+    s_clipEvents = snap.clipEvents;
+    s_clipUntilMs = now + 1000;
+  }
+}
+
+// --- Panel bring-up and task -------------------------------------------------------------
 
 void resetPanel() {
 #ifdef TFT_RST_GPIO
-  digitalWrite(TFT_RST_GPIO, HIGH);
+  // Same pulse as Adafruit_SPITFT's own hardware reset used by the demo.
   pinMode(TFT_RST_GPIO, OUTPUT);
-  vTaskDelay(pdMS_TO_TICKS(20));
-  digitalWrite(TFT_RST_GPIO, LOW);
-  vTaskDelay(pdMS_TO_TICKS(20));
   digitalWrite(TFT_RST_GPIO, HIGH);
-  vTaskDelay(pdMS_TO_TICKS(150));
+  delay(100);
+  digitalWrite(TFT_RST_GPIO, LOW);
+  delay(100);
+  digitalWrite(TFT_RST_GPIO, HIGH);
+  delay(200);
   return;
 #endif
   // TFT RST is on MCP GPA7. Without the MCP, init() still sends SWRESET.
   constexpr uint16_t rst = static_cast<uint16_t>(1u << MCP_TFT_RST);
   if (McpIo::writeOutputs(rst, 0, 100)) {
-    vTaskDelay(pdMS_TO_TICKS(20));
+    delay(100);
     McpIo::writeOutputs(rst, rst, 100);
   } else {
     Serial.println(F("TFT: reset via MCP23017 failed; using software reset"));
   }
-  vTaskDelay(pdMS_TO_TICKS(150));
+  delay(200);
 }
 
 void initPanel() {
-  s_spi.begin(TFT_SCK_PIN, -1, TFT_MOSI_PIN, -1);
   s_tft.init(TFT_PANEL_WIDTH, TFT_PANEL_HEIGHT, SPI_MODE3);
   // Same settling sequence as the verified standalone test (docs/tft-test.md).
   s_tft.enableDisplay(false);
   s_tft.enableSleep(false);
-  vTaskDelay(pdMS_TO_TICKS(150));
+  delay(150);
   s_tft.setRotation(TFT_ROTATION);
   s_tft.invertDisplay(TFT_INVERT);
   s_tft.setTextWrap(false);
-  s_tft.fillScreen(C_BG);
+  s_tft.fillScreen(kTheme.background);
   s_tft.enableDisplay(true);
-  vTaskDelay(pdMS_TO_TICKS(150));
+  delay(150);
 }
 
 void displayTask(void *) {
-  vTaskDelay(pdMS_TO_TICKS(250)); // supply settling before the panel reset
-  resetPanel();
-  initPanel();
-  drawMainScreen();
-
-  uint32_t lastFastMs = 0;
-  uint32_t lastSlowMs = 0;
+  pollConfig();
+  pollNetwork();
   for (;;) {
     Event e;
-    if (xQueueReceive(s_queue, &e, pdMS_TO_TICKS(40)) == pdTRUE) {
-      handle(e);
-      // Drain a burst before spending time on polled values.
-      while (xQueueReceive(s_queue, &e, 0) == pdTRUE) handle(e);
-    }
+    // Drain events (from non-blocking producers) before the next frame.
+    while (xQueueReceive(s_queue, &e, 0) == pdTRUE) handle(e);
+
     const uint32_t now = millis();
-    if (now - lastFastMs >= 100) {
-      lastFastMs = now;
-      pollLevel(now);
-      pollTxStatus();
-    }
-    if (now - lastSlowMs >= 1000) {
-      lastSlowMs = now;
+    if (now - s_lastSlowMs >= 1000) {
+      s_lastSlowMs = now;
+      pollConfig();
       pollNetwork();
     }
+    pollFast(now);
+    if (s_layoutDirty) drawLayout();
+
+    if (now - s_lastFrameMs >= kFrameMs) {
+      s_lastFrameMs = now;
+      s_haveAudio = makeSpectrum();
+      drawHeader(now);
+      if (s_haveAudio) {
+        drawSpectrum();
+        drawWaterfall();
+      }
+    }
+    if (s_footerDirty) drawFooter();
+
+    if (xQueueReceive(s_queue, &e, pdMS_TO_TICKS(10)) == pdTRUE) handle(e);
   }
 }
 
@@ -413,14 +670,32 @@ void displayTask(void *) {
 
 void begin() {
   if (s_queue != nullptr) return;
+
+  // Panel bring-up runs synchronously here, in the same order as the
+  // verified standalone demo: supply settling (750 ms after boot), SPI pins
+  // attached (SCK at its idle level) BEFORE the reset pulse, then init().
+  // With CS tied to GND the panel sees every SCK edge; attaching SCK after
+  // the reset left the panel blank on the bench (2026-12-01).
+  const uint32_t up = millis();
+  if (up < 750) delay(750 - up);
+  s_spi.begin(TFT_SCK_PIN, -1, TFT_MOSI_PIN, -1);
+  resetPanel();
+  initPanel();
+  for (uint16_t i = 0; i < kSamples; ++i)
+    s_window[i] = 0.5f - 0.5f * cosf(2.0f * kPi * i / (kSamples - 1));
+  preparePalette();
+  Serial.printf("TFT: ST7789 init done at %lu ms (SCK %d, DIN %d, D/C %d, %lu Hz)\n",
+                static_cast<unsigned long>(millis()), TFT_SCK_PIN, TFT_MOSI_PIN, TFT_DC_PIN,
+                static_cast<unsigned long>(TFT_SPI_HZ));
+
   s_queue = xQueueCreate(QUEUE_DEPTH, sizeof(Event));
   if (s_queue == nullptr) {
     Serial.println(F("TFT: event queue allocation failed; display disabled"));
     return;
   }
   // Core 0, priority 1: below TxManager (core 1), the serial pollers and the
-  // MCP service task. Drawing time never affects keying.
-  if (xTaskCreatePinnedToCore(displayTask, "Display", 4096, nullptr, 1, nullptr, 0) != pdPASS) {
+  // MCP service task. Drawing and FFT time never affect keying.
+  if (xTaskCreatePinnedToCore(displayTask, "Display", 6144, nullptr, 1, nullptr, 0) != pdPASS) {
     Serial.println(F("TFT: display task creation failed; display disabled"));
     vQueueDelete(s_queue);
     s_queue = nullptr;

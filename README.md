@@ -32,10 +32,12 @@ encoder, and an RTTY receive decoder).
 16x2 I2C LCD is replaced by an ST7789 320x240 SPI TFT, the RX LED and TFT
 reset move to an MCP23017, and FSK/CW share GPIO5 (`KEY_DATA`) through an
 external router controlled by MCP `KEY_SEL`/`KEY_EN`. It is **not yet
-bench-verified** on the new wiring. The TFT shows status, TX source, RX
-audio level and transmitted text; the spectrum/waterfall of the standalone
-TFT demo still needs the real ADC FFT path. Encoder handling is not
-implemented. 0.1.x (LCD, separate CW output on GPIO12) is the `main` branch.
+bench-verified** on the new wiring; the TFT screen was verified on the
+demo wiring (`pio run -e impero32_tft_legacy`, no MCP/UART2). The TFT uses
+the demo's design ("EasyFSK PLUS"): real RX-audio spectrum and waterfall
+(GPIO34, 1024-point FFT at 10 kHz) with tuning guides, status, TX source,
+input level, speed by mode and TX text. RX text awaits a decoder. Encoder
+handling is not implemented. 0.1.x (LCD, separate CW output on GPIO12) is the `main` branch.
 
 ## Hardware
 
@@ -120,8 +122,7 @@ firmware image.
 
 The build environment is pinned in `platformio.ini`: PlatformIO Espressif32
 7.1.3 with Arduino-ESP32 2.0.17 and exact library versions. The 0.2.0-dev
-build uses 65,868 bytes of static RAM (20.1%) and 1,169,077 bytes of its
-1,966,080-byte application slot (59.5%). Hardware testing is still required.
+build uses 1,174,265 bytes of its 1,966,080-byte application slot (59.7%). Hardware testing is still required.
 
 Standalone ST7789 TFT wiring, synthetic FFT spectrum/waterfall demo,
 dark/light themes, RX/TX text line and serial commands:

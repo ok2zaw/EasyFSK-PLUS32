@@ -21,4 +21,11 @@ Snapshot getSnapshot();
 // Same data without clearing `clipped` (for additional readers).
 Snapshot getSnapshotPeek();
 
+// Audio tap for the TFT spectrum/waterfall: the same DMA stream, decimated
+// 2:1 (pair average) to AUDIO_TAP_RATE_HZ, kept in a lock-free ring.
+constexpr uint32_t AUDIO_TAP_RATE_HZ = 10000;
+// Copies the newest `count` raw 12-bit samples, oldest first. Returns false
+// until enough samples exist or when no new data arrived for 500 ms.
+bool copyRecentSamples(uint16_t *out, uint16_t count);
+
 } // namespace AdcMonitor

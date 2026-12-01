@@ -17,6 +17,11 @@ constexpr uint32_t kReadBufferBytes = 512;
 constexpr uint32_t kAdc1ChannelMask = 1U << ADC1_CHANNEL_6;
 constexpr uint8_t kAudioChannel = ADC1_CHANNEL_6; // GPIO34
 
+constexpr uint16_t kTapSize = 4096; // power of two; 410 ms at 10 kHz
+uint16_t s_tap[kTapSize];
+volatile uint32_t s_tapWritten = 0; // total decimated samples written
+volatile uint32_t s_tapUpdatedMs = 0;
+
 portMUX_TYPE s_snapshotMux = portMUX_INITIALIZER_UNLOCKED;
 Snapshot s_snapshot;
 
@@ -38,6 +43,8 @@ void publish(const AdcLevel::Reading &reading) {
 void samplingTask(void *) {
   uint8_t buffer[kReadBufferBytes];
   AdcLevel::WindowAnalyzer analyzer;
+  uint16_t pairFirst = 0;
+  bool havePairFirst = false;
 
   for (;;) {
     uint32_t bytesRead = 0;
@@ -57,7 +64,21 @@ void samplingTask(void *) {
 
       AdcLevel::Reading reading;
       if (analyzer.addSample(sample.type1.data, reading)) publish(reading);
+
+      // 20 kHz -> 10 kHz for the spectrum tap. Single writer; readers copy
+      // well behind the write position, so no lock is needed.
+      if (!havePairFirst) {
+        pairFirst = sample.type1.data;
+        havePairFirst = true;
+      } else {
+        havePairFirst = false;
+        const uint32_t n = s_tapWritten;
+        s_tap[n & (kTapSize - 1)] =
+            static_cast<uint16_t>((pairFirst + sample.type1.data + 1) / 2);
+        s_tapWritten = n + 1;
+      }
     }
+    s_tapUpdatedMs = millis();
   }
 }
 
@@ -121,6 +142,16 @@ Snapshot getSnapshot() {
   s_snapshot.clipped = false;
   portEXIT_CRITICAL(&s_snapshotMux);
   return snapshot;
+}
+
+bool copyRecentSamples(uint16_t *out, uint16_t count) {
+  if (count > kTapSize / 2) return false;
+  const uint32_t end = s_tapWritten;
+  if (end < count || millis() - s_tapUpdatedMs > 500) return false;
+  for (uint16_t i = 0; i < count; ++i) {
+    out[i] = s_tap[(end - count + i) & (kTapSize - 1)];
+  }
+  return true;
 }
 
 Snapshot getSnapshotPeek() {

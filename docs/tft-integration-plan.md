@@ -235,8 +235,10 @@ bring-up prostředí; nepřepsat jeho provizorní piny bez označení verze.
 | 2 | Kód hotový (`StatusDisplay`, reset přes GPA7, 4 MHz / mode 3 / INVOFF), čeká na ověření na desce |
 | 3 | Hardware, čeká |
 | 4 | Kód hotový (`KeyRouter`, sdílený `KEY_DATA_PIN`), čekají měření analyzátorem |
-| 5 | Kód hotový: stav, zdroj TX, polarita, úroveň RX audia s CLIP, TX text, LAN/IP; čeká na ověření |
-| 6–7 | Nezahájeno; spektrum/vodopád na TFT zatím nejsou |
+| 2 | Na desce ověřeno 1. 12. 2026 se zapojením z dema (`impero32_tft_legacy`, s Ethernetem); cílové piny čekají |
+| 5 | Na desce ověřeno (legacy zapojení): rozložení z dema, stav, zdroj TX, polarita, úroveň IN s CLIP, rychlost podle módu, TX text, IP |
+| 6 | Částečně: skutečné spektrum a vodopád z ADC na TFT (1024 bodů, 10 kHz); spektrum ve webu a RX dekodér chybí |
+| 7 | Nezahájeno |
 
 Odchylky a doplnění proti textu plánu:
 
@@ -246,7 +248,20 @@ Odchylky a doplnění proti textu plánu:
   (CW key-up, FSK Mark), místo držení poslední úrovně po dobu PTT tail.
 - Bez odpovědi MCP se každá TX relace odmítne (`KEY ERR` na TFT, UART1
   dostane `cmd:`). MCP nepřipojené při startu se za běhu znovu nehledá.
-- Text na TFT: začátek a konec TX začne nový řádek; čtyři řádky historie.
+- TFT převzal design dema (tmavý motiv, textový řádek). Titulek „EasyFSK PLUS“.
+  RX text zůstává prázdný, dokud nebude dekodér; řádek TUNE z dema vynechán.
+
+Zjištění z desky (1. 12. 2026):
+
+- **Pořadí inicializace TFT je kritické.** S CS trvale na GND musí být SPI
+  piny připojené (`SPI.begin`) **před** resetovým pulzem, jinak zůstal
+  displej prázdný. Inicializace proto běží synchronně v `setup()` stejně
+  jako v demu (750 ms po startu, `SPI.begin`, reset, `init`); kreslení pak
+  obstarává úloha na jádře 0. Ethernet obraz neruší.
+- ADC DMA na ESP32 vyžaduje `bit_width = 12`, index jednotky 0 a
+  `conv_limit_en = 1`; předtím se ADC monitor vůbec nespustil.
+- `LittleFS.begin()` musí uvést oddíl `littlefs`; předtím se konfigurace
+  neukládala (týká se i 0.1.x).
 
 ## 8. Integrační testy
 

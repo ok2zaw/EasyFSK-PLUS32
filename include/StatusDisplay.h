@@ -19,20 +19,23 @@
 // pending buffer), the RX audio level/clipping from AdcMonitor and the
 // Ethernet link/IP address.
 //
-// Screen (landscape 320x240):
-//   header   callsign | TX source (FSK1/FSK2/RTS/WEB/CWK) | FSK polarity
-//   badge    RX / TX / INHIBIT / KEY ERR, plus pending TX buffer
-//   level    RX audio level bar with CLIP indicator
-//   text     four lines of transmitted characters (liveLcdText)
-//   footer   LAN state / IP address, firmware version
-// The spectrum/waterfall from the TFT demo is not shown yet: it needs the
-// real ADC FFT path (integration plan, step 6).
+// Screen (landscape 320x240), design of the standalone TFT demo:
+//   header    "EasyFSK PLUS", RTTY|CW / RX|TX, status badge RX/TX/INHIBIT/KEY ERR
+//   row 2     Mark/Space tones (RTTY) or CW pitch, speed by mode (baud and
+//             shift, or WPM), RX input level bar (red while clipping)
+//   row 3     last TX source and polarity, pending buffer, IP / NO AUDIO
+//   spectrum  real 1024-point FFT of the GPIO34 RX audio (10 kHz, 9.77 Hz
+//             bins) with tuning guides; the scene follows rxMonitorMode
+//   waterfall 60 rows with dashed tuning guides
+//   text      TX characters while transmitting (+5 s), else RX text; RX
+//             text stays empty until a decoder exists
 // ---------------------------------------------------------------------------
 
 namespace StatusDisplay {
 
-// Creates the event queue and the display task. Call after McpIo::begin()
-// (the task pulses the TFT reset line on the MCP23017).
+// Resets and initializes the panel synchronously (about 1 s, same sequence
+// as the standalone demo), then creates the event queue and the display
+// task. Call after McpIo::begin() (TFT reset is on the MCP23017).
 void begin();
 
 // Boot splash (callsign, firmware version, PTT/PA timing), shown for about
@@ -43,7 +46,7 @@ void showSplash(const char *callsign, const char *fwVersion, uint16_t pttLeadMs,
 // Status badge text: "RX" / "INHIBIT" / "KEY ERR" (from TxManager).
 void showStatus(const char *status);
 
-// Called when PTT asserts: header shows callsign, TX source label and FSK
+// Called when PTT asserts: header shows the TX source label and FSK
 // polarity; the badge switches to "TX".
 void refreshLine1(const char *callsign, const char *sourceLabel, bool markHigh);
 
