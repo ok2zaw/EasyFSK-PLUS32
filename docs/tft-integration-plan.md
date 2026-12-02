@@ -316,7 +316,13 @@ Zjištění z desky (1. 12. 2026):
 2. Pouzdro směrovací logiky a konkrétní budiče/optočleny.
 3. Pull-upy na konkrétním TFT, hlavně na DIN připojeném k GPIO12.
 4. Přesné připojení/proud BLK, případná budoucí regulace jasu.
-5. Typy a adresy případných digipotů.
+5. Digipot (upřesněno 2026-12-02): jeden I²C **MCP4017** (7 bitů,
+   pevná adresa 0x2F) nastavuje úroveň audia **z TRX do zvukové karty
+   PC** (větev OZ3) a ovládá se enkodérem. Zisk do ADC (GPIO34, větev
+   OZ2) se nastavuje **ručně trimrem**. Uživatel musí úroveň držet
+   v rozsahu podle ukazatele IN na TFT a ve webu; firmware ji neřídí.
+   Zbývá rozhodnout gesto enkodéru pro úroveň do PC (návrh uživatele:
+   dlouhý stisk 2–3 s) a výchozí/uloženou hodnotu.
 
 Tyto body nevyžadují další GPIO J1. Mohou změnit hodnoty součástek,
 způsob obsluhy enkodéru nebo využití rezervy MCP.
