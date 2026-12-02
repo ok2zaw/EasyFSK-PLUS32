@@ -10,6 +10,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 #include <freertos/task.h>
 #include <math.h>
 #include <string.h>
@@ -24,6 +25,9 @@ portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 int32_t s_steps = 0;
 uint32_t s_clicks = 0;
 volatile bool s_toggleWanted = false;
+bool s_hasMcp = false;
+QueueHandle_t s_injectQueue = nullptr;
+constexpr int kInjectBatch = 8;
 
 constexpr uint32_t kSaveDelayMs = 400;  // save once the knob rests
 constexpr uint32_t kConfigPollMs = 50;  // re-read the config (web changes)
@@ -93,9 +97,29 @@ void encoderTask(void *) {
       lastConfigMs = now;
       stored = fromConfig(ConfigStore::get());
     }
-    if (McpIo::readInputs(levels, 5)) {
-      const auto ev = decoder.update(now, levels & (1u << MCP_ENC_A), levels & (1u << MCP_ENC_B),
-                                     (levels & (1u << MCP_ENC_BTN)) == 0);
+    // Events: the real knob (when the MCP23017 is there) and the virtual
+    // knob in the web interface (inject()); both go through the same logic.
+    EncoderDecoder::Events events[1 + kInjectBatch];
+    int count = 0;
+    if (s_hasMcp && McpIo::readInputs(levels, 5)) {
+      events[count++] = decoder.update(now, levels & (1u << MCP_ENC_A),
+                                       levels & (1u << MCP_ENC_B),
+                                       (levels & (1u << MCP_ENC_BTN)) == 0);
+    }
+    EncoderDecoder::Events injected;
+    // Without the MCP the task just waits for web events (20 ms ticks keep
+    // the timeouts and the delayed save running).
+    const TickType_t wait = s_hasMcp ? 0 : pdMS_TO_TICKS(20);
+    if (xQueueReceive(s_injectQueue, &injected, wait) == pdTRUE) {
+      events[count++] = injected;
+      while (count < 1 + kInjectBatch && xQueueReceive(s_injectQueue, &injected, 0) == pdTRUE) {
+        events[count++] = injected;
+      }
+    }
+    if (count == 0) events[count++] = EncoderDecoder::Events(); // timeouts still run
+
+    for (int i = 0; i < count; ++i) {
+      const auto &ev = events[i];
       if (ev.steps != 0 || ev.click) {
         portENTER_CRITICAL(&s_mux);
         s_steps += ev.steps;
@@ -104,7 +128,7 @@ void encoderTask(void *) {
       }
 
       const Values current = merge(stored, pending, dirty);
-      const auto out = control.handle(now, ev, current);
+      const auto out = control.handle(millis(), ev, current);
       if (out.changed) {
         // `current` already holds the earlier unsaved edits.
         pending = merge(current, out.values, out.changed);
@@ -134,19 +158,34 @@ void encoderTask(void *) {
       s_toggleWanted = false;
       toggleTftTheme();
     }
-    vTaskDelay(pdMS_TO_TICKS(kPollMs));
+    if (s_hasMcp) vTaskDelay(pdMS_TO_TICKS(kPollMs));
   }
 }
 
 } // namespace
 
 bool begin() {
-  if (!McpIo::ready()) {
-    Serial.println(F("Encoder: not started (no MCP23017)"));
-    return false;
+  s_hasMcp = McpIo::ready();
+  s_injectQueue = xQueueCreate(16, sizeof(EncoderDecoder::Events));
+  if (s_injectQueue == nullptr) return false;
+  if (!s_hasMcp) {
+    Serial.println(F("Encoder: no MCP23017; virtual knob (web) only"));
   }
   xTaskCreatePinnedToCore(encoderTask, "Encoder", 4096, nullptr, 2, nullptr, 0);
-  return true;
+  return s_hasMcp;
+}
+
+bool inject(Action action) {
+  if (s_injectQueue == nullptr) return false;
+  EncoderDecoder::Events ev;
+  switch (action) {
+    case Action::Left: ev.steps = -1; break;
+    case Action::Right: ev.steps = 1; break;
+    case Action::Click: ev.click = true; break;
+    case Action::LongPress: ev.longPress = true; break;
+    case Action::Hold: ev.hold = true; break;
+  }
+  return xQueueSend(s_injectQueue, &ev, 0) == pdTRUE;
 }
 
 int32_t takeSteps() {

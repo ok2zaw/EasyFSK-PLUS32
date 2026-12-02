@@ -277,6 +277,20 @@
       </div>
     </div>
     <div class="card">
+      <h2>Encoder (virtual knob)</h2>
+      <p class="hint">Same as the front-panel encoder; the result shows on the TFT. CW: turn = speed, press = pitch.
+        RTTY: press = menu MARK → SHIFT → BAUD → REV. Press 1–3 s = reset the edited item to default (otherwise TFT theme).
+        Hold 3 s = audio level to the PC.</p>
+      <div class="actions" id="encoderButtons">
+        <button class="secondary" data-enc="left" title="Turn left (←)">◀ Turn</button>
+        <button class="secondary" data-enc="right" title="Turn right (→)">Turn ▶</button>
+        <button class="secondary" data-enc="click">Press</button>
+        <button class="secondary" data-enc="long">Press 1–3 s</button>
+        <button class="secondary" data-enc="hold">Hold 3 s</button>
+      </div>
+      <div class="msg" id="encoderMsg"></div>
+    </div>
+    <div class="card">
       <h2>Audio to PC</h2>
       <div class="field">
         <label for="pcAudioPct">Level from the TRX to the PC sound card: <strong id="pcAudioValue">—</strong></label>
@@ -1457,6 +1471,23 @@
       document.getElementById('pcAudioState').textContent = pcStates[s.pcAudio] || '—';
     }).catch(function () {});
   }
+
+  // ---- virtual encoder knob (POST /api/encoder) ----
+  function sendEncoder(action) {
+    fetch('/api/encoder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: action })
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (!data.ok) showMsg(document.getElementById('encoderMsg'), data.message || 'Not accepted.', false);
+    }).catch(function () {
+      showMsg(document.getElementById('encoderMsg'), 'Request failed.', false);
+    });
+  }
+  document.getElementById('encoderButtons').addEventListener('click', function (e) {
+    var action = e.target.getAttribute && e.target.getAttribute('data-enc');
+    if (action) sendEncoder(action);
+  });
 
   // ---- audio to PC (MCP4017): saved 300 ms after the slider stops ----
   var pcAudioTimer = null;

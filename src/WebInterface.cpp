@@ -9,6 +9,7 @@
 #include "WebTxPolicy.h"
 #include "WebUpdate.h"
 #include "PcAudio.h"
+#include "Encoder.h"
 #include "StatusDisplay.h"
 #include "Pins.h"
 
@@ -196,6 +197,27 @@ void handleTxSend(AsyncWebServerRequest *request, JsonVariant &json) {
   request->send(200, "application/json", "{\"ok\":true}");
 }
 
+// Virtual encoder knob: {"action": "left"|"right"|"click"|"long"|"hold"}.
+void handleEncoder(AsyncWebServerRequest *request, JsonVariant &json) {
+  const char *action = json["action"] | "";
+  static const struct {
+    const char *name;
+    Encoder::Action action;
+  } kActions[] = {{"left", Encoder::Action::Left},       {"right", Encoder::Action::Right},
+                  {"click", Encoder::Action::Click},     {"long", Encoder::Action::LongPress},
+                  {"hold", Encoder::Action::Hold}};
+  for (const auto &a : kActions) {
+    if (strcmp(action, a.name) == 0) {
+      const bool ok = Encoder::inject(a.action);
+      request->send(ok ? 200 : 503, "application/json",
+                    ok ? "{\"ok\":true}" : "{\"ok\":false,\"message\":\"encoder busy\"}");
+      return;
+    }
+  }
+  request->send(400, "application/json",
+                "{\"ok\":false,\"message\":\"action must be left, right, click, long or hold\"}");
+}
+
 void handleTxEnd(AsyncWebServerRequest *request) {
   bool queued = TxManager::enqueueBufferedEnd();
   request->send(queued ? 200 : 503, "application/json",
@@ -337,6 +359,7 @@ void begin() {
   server.on("/api/system", HTTP_GET, handleGetSystem);
   server.addHandler(new AsyncCallbackJsonWebHandler("/api/tx/send", handleTxSend));
   server.on("/api/tx/end", HTTP_POST, handleTxEnd);
+  server.addHandler(new AsyncCallbackJsonWebHandler("/api/encoder", handleEncoder));
   server.on("/api/tx/abort", HTTP_POST, handleTxAbort);
   WebUpdate::registerRoutes(server);
 

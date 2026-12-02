@@ -13,13 +13,21 @@
 // toggles the TFT theme. Changes show on the TFT at once and are saved
 // to the config 0.4 s after the knob rests.
 //
-// Without the MCP (TFT legacy wiring, or the MCP did not answer) begin()
-// returns false and nothing runs.
+// Without the MCP (TFT legacy wiring, or the MCP did not answer) only the
+// virtual knob works: inject() feeds the same events from the web UI
+// (POST /api/encoder), so the menu can be used and tested remotely.
 // ---------------------------------------------------------------------------
 
 namespace Encoder {
 
+// Returns true when the real knob (MCP23017) is available; the task (and
+// the virtual knob) runs either way.
 bool begin();
+
+enum class Action : uint8_t { Left, Right, Click, LongPress, Hold };
+// Virtual knob: queues one event as if it came from the encoder. False if
+// the queue is full or the task is not running.
+bool inject(Action action);
 
 // Steps (+/-) and clicks since the last call; for the menu.
 int32_t takeSteps();

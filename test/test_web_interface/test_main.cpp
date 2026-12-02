@@ -20,6 +20,7 @@
 #include "Version.h"
 #include "WebUpdate.h"
 #include "PcAudio.h"
+#include "Encoder.h"
 
 EspMock ESP;
 ETHClass ETH;
@@ -169,6 +170,14 @@ namespace WebUpdate {
 void registerRoutes(AsyncWebServer &) {}
 } // namespace WebUpdate
 
+namespace Encoder {
+std::vector<Action> injected;
+bool inject(Action action) {
+  injected.push_back(action);
+  return true;
+}
+} // namespace Encoder
+
 namespace StatusDisplay {
 uint16_t framesPerSecondX10() { return 0; }
 } // namespace StatusDisplay
@@ -223,7 +232,7 @@ void test_begin_registers_complete_http_surface() {
   TEST_ASSERT_EQUAL_UINT16(80, server().port);
   TEST_ASSERT_TRUE(server().begun);
   TEST_ASSERT_EQUAL_UINT32(6, server().routes.size());
-  TEST_ASSERT_EQUAL_UINT32(3, server().jsonHandlers.size());
+  TEST_ASSERT_EQUAL_UINT32(4, server().jsonHandlers.size());
   TEST_ASSERT_EQUAL_STRING("/ws", WebServerMock::socket->path.c_str());
   TEST_ASSERT_EQUAL_STRING("/", server().staticHandler.uri.c_str());
   TEST_ASSERT_EQUAL_STRING("/", server().staticHandler.filesystemPath.c_str());
@@ -234,6 +243,33 @@ void test_begin_registers_complete_http_surface() {
   TEST_ASSERT_EQUAL_UINT32(4096, TaskMock::stackDepth);
   TEST_ASSERT_EQUAL_UINT32(1, TaskMock::priority);
   TEST_ASSERT_EQUAL_INT(0, TaskMock::core);
+}
+
+void test_virtual_encoder_maps_actions_and_rejects_unknown() {
+  Encoder::injected.clear();
+  const char *names[] = {"left", "right", "click", "long", "hold"};
+  for (const char *name : names) {
+    JsonDocument input;
+    input["action"] = name;
+    JsonVariant json = input.as<JsonVariant>();
+    AsyncWebServerRequest request;
+    TEST_ASSERT_TRUE(server().dispatchJson("/api/encoder", request, json));
+    TEST_ASSERT_EQUAL_INT(200, request.status);
+  }
+  TEST_ASSERT_EQUAL_UINT32(5, Encoder::injected.size());
+  TEST_ASSERT_TRUE(Encoder::injected[0] == Encoder::Action::Left);
+  TEST_ASSERT_TRUE(Encoder::injected[1] == Encoder::Action::Right);
+  TEST_ASSERT_TRUE(Encoder::injected[2] == Encoder::Action::Click);
+  TEST_ASSERT_TRUE(Encoder::injected[3] == Encoder::Action::LongPress);
+  TEST_ASSERT_TRUE(Encoder::injected[4] == Encoder::Action::Hold);
+
+  JsonDocument bad;
+  bad["action"] = "push";
+  JsonVariant json = bad.as<JsonVariant>();
+  AsyncWebServerRequest request;
+  TEST_ASSERT_TRUE(server().dispatchJson("/api/encoder", request, json));
+  TEST_ASSERT_EQUAL_INT(400, request.status);
+  TEST_ASSERT_EQUAL_UINT32(5, Encoder::injected.size());
 }
 
 void test_get_config_returns_serialized_live_config() {
@@ -688,6 +724,7 @@ int main(int, char **) {
   WebInterface::begin();
   UNITY_BEGIN();
   RUN_TEST(test_begin_registers_complete_http_surface);
+  RUN_TEST(test_virtual_encoder_maps_actions_and_rejects_unknown);
   RUN_TEST(test_get_config_returns_serialized_live_config);
   RUN_TEST(test_config_backup_adds_download_header);
   RUN_TEST(test_config_and_restore_posts_share_controller_and_transport);

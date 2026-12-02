@@ -176,6 +176,10 @@ Front-panel encoder (MCP23017), by the running RX mode:
 | release after 1–3 s | on pitch: reset to 700 Hz; otherwise TFT theme | on a menu item: reset it (2125 Hz / 170 Hz / 45.45 / REV off); otherwise TFT theme |
 | hold 3 s | rotation sets the audio level to the PC (2 % steps); 1–3 s press resets to 50 %; short press or 10 s idle returns | same |
 
+Without the hardware knob (or remotely) the web **Status** tab has a
+virtual knob with the same actions (`POST /api/encoder`, `{"action":
+"left" | "right" | "click" | "long" | "hold"}`).
+
 The edited item is highlighted on the TFT and its value shown on the right
 of the tuning row (e.g. `MARK 2125 Hz`). Mark/Space are also the TCI AFSK
 TX tones.
