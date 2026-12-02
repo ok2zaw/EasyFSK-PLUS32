@@ -381,7 +381,11 @@
           <h3>RTTY decoder</h3>
           <div class="hint">Matched-filter decoder on the GPIO34 audio; the same text as the TFT. Own transmissions are not shown.</div>
         </div>
-        <button class="iconbtn" id="decoderClear" type="button">Clear</button>
+        <div style="display:flex; gap:.4rem;">
+          <button class="iconbtn" id="decoderCopy" type="button" style="width:auto; padding:0 .6rem;" title="Copy the received text">Copy</button>
+          <button class="iconbtn" id="decoderSave" type="button" style="width:auto; padding:0 .6rem;" title="Download everything received since the page was opened">Save</button>
+          <button class="iconbtn" id="decoderClear" type="button" style="width:auto; padding:0 .6rem;">Clear</button>
+        </div>
       </div>
       <div class="decoder-column">
         <div class="decoder-label"><span>RX text</span><span id="dec1Quality">—</span></div>
@@ -480,7 +484,11 @@
           <h3>Decoded CW text</h3>
           <div class="hint">Decoded on the device from the GPIO34 audio; the same text as the TFT. Own transmissions are not shown.</div>
         </div>
-        <button class="iconbtn" id="cwDecoderClear" type="button">Clear</button>
+        <div style="display:flex; gap:.4rem;">
+          <button class="iconbtn" id="cwDecoderCopy" type="button" style="width:auto; padding:0 .6rem;" title="Copy the received text">Copy</button>
+          <button class="iconbtn" id="cwDecoderSave" type="button" style="width:auto; padding:0 .6rem;" title="Download everything received since the page was opened">Save</button>
+          <button class="iconbtn" id="cwDecoderClear" type="button" style="width:auto; padding:0 .6rem;">Clear</button>
+        </div>
       </div>
       <div class="decoder-column">
         <pre class="decoder-text" id="cwDecoderText" aria-live="polite"></pre>
@@ -1410,8 +1418,16 @@
     }
   }
 
+  // Full RX log per mode since the page was opened (the panels show only
+  // the last RX_TEXT_MAX characters); used by Save / Copy, reset by Clear.
+  var RX_LOG_MAX = 500000;
+  var rxLog = { rtty: '', cw: '' };
+
   function applyRxText(data) {
     if (typeof data.text !== 'string' || data.text.length === 0) return;
+    var mode = data.mode === 'cw' ? 'cw' : 'rtty';
+    rxLog[mode] += data.text.replace(/\r\n?/g, '\n');
+    if (rxLog[mode].length > RX_LOG_MAX) rxLog[mode] = rxLog[mode].slice(rxLog[mode].length - RX_LOG_MAX);
     var el = document.getElementById(data.mode === 'cw' ? 'cwDecoderText' : 'decoderText1');
     var atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
     var text = el.textContent + data.text.replace(/\r\n?/g, '\n');
@@ -1460,7 +1476,57 @@
   });
   document.getElementById('decoderClear').addEventListener('click', function () {
     document.getElementById('decoderText1').textContent = '';
+    rxLog.rtty = '';
   });
+
+  // ---- RX text: save as .txt / copy ----
+  function rxLogHeader(mode) {
+    var f = lastSpectrum || {};
+    var detail = mode === 'cw'
+      ? 'CW, pitch ' + (f.cw ? f.markHz : '?') + ' Hz'
+      : 'RTTY, mark ' + (f.cw ? '?' : f.markHz) + ' Hz, space ' + (f.cw ? '?' : f.spaceHz) + ' Hz';
+    return 'EasyFSK PLUS RX log, ' + detail + ', saved ' + new Date().toLocaleString() + '\n\n';
+  }
+  function saveRxLog(mode) {
+    var pad = function (n) { return String(n).padStart(2, '0'); };
+    var d = new Date();
+    var name = 'rx-' + mode + '-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) +
+      '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.txt';
+    var blob = new Blob([rxLogHeader(mode) + rxLog[mode] + '\n'], { type: 'text/plain;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function copyRxLog(mode, button) {
+    var text = rxLog[mode];
+    var done = function (ok) {
+      var old = button.textContent;
+      button.textContent = ok ? 'Copied' : 'Copy failed';
+      setTimeout(function () { button.textContent = old; }, 1500);
+    };
+    // navigator.clipboard needs HTTPS or localhost; fall back on plain HTTP.
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      return;
+    }
+    var area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    area.remove();
+    done(ok);
+  }
+  document.getElementById('decoderSave').addEventListener('click', function () { saveRxLog('rtty'); });
+  document.getElementById('cwDecoderSave').addEventListener('click', function () { saveRxLog('cw'); });
+  document.getElementById('decoderCopy').addEventListener('click', function () { copyRxLog('rtty', this); });
+  document.getElementById('cwDecoderCopy').addEventListener('click', function () { copyRxLog('cw', this); });
 
   // ---- system info (one-shot, refreshed occasionally) ----
   function loadSystem() {
@@ -1662,6 +1728,7 @@
 
   document.getElementById('cwDecoderClear').addEventListener('click', function () {
     document.getElementById('cwDecoderText').textContent = '';
+    rxLog.cw = '';
   });
   document.getElementById('cwBtnSend').addEventListener('click', function () {
     var textInput = document.getElementById('cwSendText');
