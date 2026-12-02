@@ -165,7 +165,17 @@ idle. Network hostname/DHCP/static-address changes are persisted immediately
 but take effect after the next restart or power cycle.
 
 The TFT colour theme (`tftTheme`: `dark` or `light`) is applied at once
-from the Configuration tab, or toggled by a 1 s press of the encoder button.
+from the **TFT** button in the web header or the Configuration tab.
+
+Front-panel encoder (MCP23017), by the running RX mode:
+
+| | CW | RTTY |
+|---|---|---|
+| rotate | CW speed, 1 WPM per step | — (later: fine tuning) |
+| short press | rotation switches to CW pitch (10 Hz per step); press again or 10 s idle returns to speed | — |
+| long press (1 s) | TFT theme dark / light | TFT theme dark / light |
+
+Changes show on the TFT at once and are saved 0.4 s after the knob rests.
 
 The web UI also has a **Backup / Update** tab to download/upload
 `config.json` directly.

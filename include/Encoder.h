@@ -7,10 +7,10 @@
 // polled every 1 ms (docs/tft-integration-plan.md section 5) by a
 // low-priority task on core 0 (EncoderDecoder does the decoding).
 //
-// Global action, always active:
-//   - long press (1 s): toggle the TFT theme dark <-> light (config
-//     "tftTheme", saved).
-// Rotation steps and short clicks are counted for the coming TFT menu.
+// Actions by mode (EncoderControl.h): in CW the knob sets the CW speed, a
+// short press switches it to the CW pitch; a long press (1 s) toggles the
+// TFT theme in every mode. Changes show on the TFT at once and are saved
+// to the config 0.4 s after the knob rests.
 //
 // Without the MCP (TFT legacy wiring, or the MCP did not answer) begin()
 // returns false and nothing runs.

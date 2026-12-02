@@ -138,6 +138,13 @@ Scene s_scene;
 
 constexpr const char *kTitle = "EasyFSK PLUS";
 char s_speed[20] = "";
+// Encoder feedback (written by the encoder task; single 8/16/32-bit
+// values, read once per frame).
+volatile uint8_t s_encTarget = 0;
+volatile uint8_t s_encWpm = 0;
+volatile uint16_t s_encPitch = 0;
+volatile uint32_t s_encChangedMs = 0;
+volatile bool s_encFresh = false;
 char s_status[12] = "RX";
 uint32_t s_errorUntilMs = 0;
 char s_txSource[8] = "";
@@ -462,10 +469,16 @@ void drawHeader(uint32_t now) {
   text(166, 11, s_txActive ? kTheme.space : kTheme.mark, label);
 
   // Row 30: tones, speed (by mode) and input level.
+  // Encoder edits (CW): live values until the config catches up, the
+  // edited one in the accent colour.
+  const bool encRecent = s_encFresh && now - s_encChangedMs < 3000;
+  const bool editPitch = s_scene.cw && s_encTarget == 2;
+  const bool editSpeed = s_scene.cw && s_encTarget == 1 && encRecent;
   if (s_scene.cw) {
-    snprintf(label, sizeof(label), "CW %4d", static_cast<int>(s_scene.mark));
-    text(8, 30, kTheme.mark, label);
-    text(60, 30, kTheme.muted, "       ");
+    const int pitch = encRecent && s_encPitch ? s_encPitch : static_cast<int>(s_scene.mark);
+    snprintf(label, sizeof(label), "CW %4d", pitch);
+    text(8, 30, editPitch ? kTheme.accent : kTheme.mark, label);
+    text(60, 30, kTheme.muted, editPitch ? "Hz <>  " : "       ");
   } else {
     snprintf(label, sizeof(label), "M %4d", static_cast<int>(s_scene.mark));
     text(8, 30, kTheme.mark, label);
@@ -475,16 +488,22 @@ void drawHeader(uint32_t now) {
   if (s_scene.cw) {
     // TX speed from the config, RX speed estimated by the CW decoder.
     const unsigned rx = static_cast<unsigned>(lroundf(RxDecoder::wpm()));
-    if (RxDecoder::signalPresent() && rx > 0) {
-      snprintf(label, sizeof(label), "%s RX %u WPM      ", s_speed, rx);
+    char tx[8];
+    if (encRecent && s_encWpm) {
+      snprintf(tx, sizeof(tx), "TX %u", static_cast<unsigned>(s_encWpm));
     } else {
-      snprintf(label, sizeof(label), "%s WPM            ", s_speed);
+      strlcpy(tx, s_speed, sizeof(tx));
+    }
+    if (RxDecoder::signalPresent() && rx > 0) {
+      snprintf(label, sizeof(label), "%s RX %u WPM      ", tx, rx);
+    } else {
+      snprintf(label, sizeof(label), "%s WPM            ", tx);
     }
     label[17] = '\0';
   } else {
     snprintf(label, sizeof(label), "%-17s", s_speed);
   }
-  text(112, 30, kTheme.text, label);
+  text(112, 30, editSpeed ? kTheme.accent : kTheme.text, label);
   const bool clip = static_cast<int32_t>(s_clipUntilMs - now) > 0;
   text(243, 30, clip ? C_CLIP : kTheme.muted, "IN");
   const int16_t level = static_cast<int16_t>(s_levelPct * 47 / 100);
@@ -900,6 +919,16 @@ void showSplash(const char *callsign, const char *fwVersion, uint16_t pttLeadMs,
   e.leadMs = pttLeadMs;
   e.tailMs = pttTailMs;
   post(e);
+}
+
+void showEncoder(uint8_t target, uint8_t speedWpm, uint16_t pitchHz, bool changed) {
+  s_encTarget = target;
+  s_encWpm = speedWpm;
+  s_encPitch = pitchHz;
+  if (changed) {
+    s_encChangedMs = millis();
+    s_encFresh = true;
+  }
 }
 
 void showStatus(const char *status) {

@@ -99,6 +99,12 @@ public:
   }
   bool tryGzipFirst = true;
 
+  AsyncStaticWebHandler &setCacheControl(const char *value) {
+    cacheControl = value;
+    return *this;
+  }
+  std::string cacheControl;
+
   AsyncStaticWebHandler &setDefaultFile(const char *value) {
     defaultFile = value;
     return *this;

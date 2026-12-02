@@ -1,9 +1,11 @@
 #include "Encoder.h"
 
 #include "ConfigStore.h"
+#include "EncoderControl.h"
 #include "EncoderDecoder.h"
 #include "McpIo.h"
 #include "Pins.h"
+#include "StatusDisplay.h"
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -21,13 +23,33 @@ int32_t s_steps = 0;
 uint32_t s_clicks = 0;
 volatile bool s_toggleWanted = false;
 
+constexpr uint32_t kSaveDelayMs = 400; // save once the knob rests
+
+void saveValues(bool speed, uint8_t wpm, bool pitch, uint16_t hz) {
+  JsonDocument doc;
+  if (speed) doc["cwSpeedWpm"] = wpm;
+  if (pitch) doc["cwPitchHz"] = hz;
+  JsonDocument errDoc;
+  if (!ConfigStore::applyAndSave(doc.as<JsonVariantConst>(), errDoc.to<JsonObject>())) {
+    Serial.println(F("Encoder: CW setting not saved"));
+  }
+}
+
 void encoderTask(void *) {
   EncoderDecoder decoder;
+  EncoderControl control;
+  // Values edited but not saved yet (fast turning accumulates here).
+  bool speedDirty = false, pitchDirty = false;
+  uint8_t wpm = 0;
+  uint16_t pitch = 0;
+  uint32_t lastChangeMs = 0;
+  EncoderControl::Target shownTarget = EncoderControl::Target::None;
+
   for (;;) {
     uint16_t levels = 0;
+    const uint32_t now = millis();
     if (McpIo::readInputs(levels, 5)) {
-      const auto ev = decoder.update(millis(), levels & (1u << MCP_ENC_A),
-                                     levels & (1u << MCP_ENC_B),
+      const auto ev = decoder.update(now, levels & (1u << MCP_ENC_A), levels & (1u << MCP_ENC_B),
                                      (levels & (1u << MCP_ENC_BTN)) == 0);
       if (ev.steps != 0 || ev.click) {
         portENTER_CRITICAL(&s_mux);
@@ -35,9 +57,33 @@ void encoderTask(void *) {
         if (ev.click) s_clicks++;
         portEXIT_CRITICAL(&s_mux);
       }
-      if (ev.longPress) s_toggleWanted = true;
+
+      const Config cfg = ConfigStore::get();
+      if (!speedDirty) wpm = cfg.cwSpeedWpm;
+      if (!pitchDirty) pitch = cfg.cwPitchHz;
+      const auto out = control.handle(now, ev, cfg.rxMonitorMode == RxMonitorMode::Cw, wpm, pitch);
+      if (out.setSpeed) {
+        wpm = out.speedWpm;
+        speedDirty = true;
+      }
+      if (out.setPitch) {
+        pitch = out.pitchHz;
+        pitchDirty = true;
+      }
+      const bool changed = out.setSpeed || out.setPitch;
+      if (changed) lastChangeMs = now;
+      if (changed || control.target() != shownTarget) {
+        shownTarget = control.target();
+        StatusDisplay::showEncoder(static_cast<uint8_t>(shownTarget), wpm, pitch, changed);
+      }
+      if (out.toggleTheme) s_toggleWanted = true;
     }
-    // The flash write of the config is slow; never inside the poll step.
+
+    // Flash writes are slow: never inside the poll step, and coalesced.
+    if ((speedDirty || pitchDirty) && now - lastChangeMs >= kSaveDelayMs) {
+      saveValues(speedDirty, wpm, pitchDirty, pitch);
+      speedDirty = pitchDirty = false;
+    }
     if (s_toggleWanted) {
       s_toggleWanted = false;
       toggleTftTheme();

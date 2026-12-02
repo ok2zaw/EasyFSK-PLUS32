@@ -49,6 +49,12 @@ void showSplash(const char *callsign, const char *fwVersion, uint16_t pttLeadMs,
 // Status badge text: "RX" / "INHIBIT" / "KEY ERR" (from TxManager).
 void showStatus(const char *status);
 
+// Encoder feedback in CW (Encoder.cpp): which value the knob adjusts
+// (0 = none, 1 = CW speed, 2 = CW pitch) and the live values, shown at once
+// (the config is saved a moment later). The edited value is highlighted
+// while the pitch is selected and for 3 s after a change.
+void showEncoder(uint8_t target, uint8_t speedWpm, uint16_t pitchHz, bool changed);
+
 // Called when PTT asserts: header shows the TX source label and FSK
 // polarity; the badge switches to "TX".
 void refreshLine1(const char *callsign, const char *sourceLabel, bool markHigh);

@@ -238,7 +238,8 @@
   <h1>EasyFSK-PLUS32</h1>
   <div style="display:flex; align-items:center; gap:1rem;">
     <span class="badge"><span id="connDot" class="dot"></span><span id="connText">connecting…</span></span>
-    <button class="iconbtn" id="themeToggle" title="Toggle dark mode">🌓</button>
+    <button class="iconbtn" id="tftThemeToggle" title="TFT display: dark / light" style="font-size:.8rem; width:auto; padding:0 .6rem;">TFT ☾</button>
+    <button class="iconbtn" id="themeToggle" title="Web page: dark / light">🌓</button>
   </div>
 </header>
 
@@ -858,7 +859,9 @@
     applyMonitorMode(cfg.rxMonitorMode || 'rtty');
     document.getElementById('cwSpeedWpm').value = cfg.cwSpeedWpm || 20;
     document.getElementById('rxReverse').checked = !!cfg.rxReverse;
-    document.getElementById('tftTheme').value = cfg.tftTheme === 'light' ? 'light' : 'dark';
+    var tftTheme = cfg.tftTheme === 'light' ? 'light' : 'dark';
+    document.getElementById('tftTheme').value = tftTheme;
+    document.getElementById('tftThemeToggle').textContent = tftTheme === 'light' ? 'TFT ☀' : 'TFT ☾';
     document.getElementById('cwPitchHz').value = cfg.cwPitchHz || 700;
     var tci = cfg.tci || {};
     document.getElementById('tciEnabled').checked = !!tci.enabled;
@@ -997,13 +1000,27 @@
     reader.readAsText(fileInput.files[0]);
   });
 
-  // TFT theme: applied immediately, without the Save button.
-  document.getElementById('tftTheme').addEventListener('change', function (e) {
+  // TFT theme: applied immediately, without the Save button. The header
+  // button and the Configuration select stay in sync.
+  function showTftTheme(theme) {
+    document.getElementById('tftTheme').value = theme;
+    document.getElementById('tftThemeToggle').textContent = theme === 'light' ? 'TFT ☀' : 'TFT ☾';
+  }
+  function setTftTheme(theme) {
+    showTftTheme(theme);
     fetch('/api/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tftTheme: e.target.value })
-    });
+      body: JSON.stringify({ tftTheme: theme })
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (data.ok && data.config) showTftTheme(data.config.tftTheme);
+    }).catch(function () { /* keep the shown choice */ });
+  }
+  document.getElementById('tftTheme').addEventListener('change', function (e) {
+    setTftTheme(e.target.value);
+  });
+  document.getElementById('tftThemeToggle').addEventListener('click', function () {
+    setTftTheme(document.getElementById('tftTheme').value === 'light' ? 'dark' : 'light');
   });
 
   // ---- firmware / web file update (WebUpdate.cpp) ----

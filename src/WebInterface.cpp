@@ -336,7 +336,12 @@ void begin() {
 
   // Only index.html exists; skipping the .gz probe avoids a LittleFS error
   // log line on every page load.
-  server.serveStatic("/", LittleFS, "/").setTryGzipFirst(false).setDefaultFile("index.html");
+  // no-cache: the browser revalidates, so a web-file update (OTA) shows up
+  // on the next reload instead of an old cached page.
+  server.serveStatic("/", LittleFS, "/")
+      .setTryGzipFirst(false)
+      .setDefaultFile("index.html")
+      .setCacheControl("no-cache");
 
   server.begin();
 
