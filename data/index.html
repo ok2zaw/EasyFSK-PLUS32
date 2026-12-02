@@ -398,6 +398,7 @@
       <div class="field">
         <label for="sendText">Text to send</label>
         <input type="text" id="sendText" maxlength="120" placeholder="CQ CQ DE ...">
+        <div class="actions macro-row" id="rttyMacroButtons" style="margin-top:.5rem;"></div>
         <div class="hint">
           If idle, Send keys up, sends this text, then automatically unkeys.
           If already transmitting, this text is appended to the buffer. Maximum 120 characters per request.
@@ -500,6 +501,7 @@
       <div class="field">
         <label for="cwSendText">Text to send</label>
         <input type="text" id="cwSendText" maxlength="120" placeholder="CQ CQ DE ...">
+        <div class="actions macro-row" id="cwMacroButtons" style="margin-top:.5rem;"></div>
         <div class="hint">
           Sends through the ESP32's built-in CW engine at the configured CW speed.
           Additional text is queued; the key automatically releases when the queue drains.
@@ -717,6 +719,18 @@
       </div>
       <div class="msg" id="configMsg"></div>
     </form>
+    <div class="card">
+      <h2>Transmit macros</h2>
+      <p class="hint">Up to 8 buttons in the RTTY and CW transmit panels. <code>{CALL}</code> is replaced by your
+        callsign (Radio settings). Label up to 12, text up to 100 characters. Stored on the device in
+        <code>/macros.json</code>, separate from the configuration.</p>
+      <div id="macroRows"></div>
+      <div class="actions">
+        <button class="primary" type="button" id="btnMacrosSave">Save macros</button>
+        <button class="secondary" type="button" id="btnMacrosDefaults">Restore defaults</button>
+      </div>
+      <div class="msg" id="macrosMsg"></div>
+    </div>
   </section>
 
   <!-- BACKUP -->
@@ -880,6 +894,8 @@
   });
 
   function fillConfigForm(cfg) {
+    ownCallsign = cfg.callsign || '';
+    if (macros && macros.length) renderMacroButtons(); // tooltips show the expanded text
     if (Number.isFinite(cfg.pcAudioPct)) {
       document.getElementById('pcAudioPct').value = cfg.pcAudioPct;
       document.getElementById('pcAudioValue').textContent = cfg.pcAudioPct + ' %';
@@ -1539,6 +1555,105 @@
       document.getElementById('pcAudioState').textContent = pcStates[s.pcAudio] || '—';
     }).catch(function () {});
   }
+
+  // ---- transmit macros (/api/macros) ----
+  var MACRO_MAX = 8;
+  var macros = [];
+  var ownCallsign = '';
+  function expandMacro(text) {
+    return text.replace(/\{CALL\}/gi, ownCallsign);
+  }
+  function sendMacro(macro, cw, msgEl) {
+    if (/\{CALL\}/i.test(macro.text) && !ownCallsign) {
+      showMsg(msgEl, 'Set your callsign in Configuration → Radio settings first.', false);
+      return;
+    }
+    var text = expandMacro(macro.text);
+    if (text.length > 120) { showMsg(msgEl, 'Macro text is longer than 120 characters.', false); return; }
+    var body = cw ? { text: text, mode: 'cw' } : { text: text };
+    fetch('/api/tx/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (data.ok) showMsg(msgEl, macro.label + ': sent.', true);
+      else showMsg(msgEl, 'Not sent: ' + (data.reason || 'unknown reason'), false);
+    }).catch(function () { showMsg(msgEl, 'Request failed.', false); });
+  }
+  function renderMacroButtons() {
+    [['rttyMacroButtons', false, 'sendMsg'], ['cwMacroButtons', true, 'cwSendMsg']].forEach(function (p) {
+      var box = document.getElementById(p[0]);
+      box.textContent = '';
+      macros.forEach(function (m) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'secondary';
+        b.textContent = m.label;
+        b.title = expandMacro(m.text);
+        b.addEventListener('click', function () { sendMacro(m, p[1], document.getElementById(p[2])); });
+        box.appendChild(b);
+      });
+      box.hidden = macros.length === 0;
+    });
+  }
+  function renderMacroEditor() {
+    var rows = document.getElementById('macroRows');
+    rows.textContent = '';
+    for (var i = 0; i < MACRO_MAX; i++) {
+      var m = macros[i] || { label: '', text: '' };
+      var row = document.createElement('div');
+      row.className = 'field';
+      row.style.display = 'grid';
+      row.style.gridTemplateColumns = '8rem 1fr';
+      row.style.gap = '.5rem';
+      var label = document.createElement('input');
+      label.type = 'text'; label.maxLength = 12; label.placeholder = 'Label ' + (i + 1);
+      label.value = m.label; label.className = 'macro-label';
+      var text = document.createElement('input');
+      text.type = 'text'; text.maxLength = 100; text.placeholder = 'Text, e.g. CQ DE {CALL} K';
+      text.value = m.text; text.className = 'macro-text';
+      row.appendChild(label);
+      row.appendChild(text);
+      rows.appendChild(row);
+    }
+  }
+  function applyMacros(data) {
+    if (!data || !Array.isArray(data.macros)) return;
+    macros = data.macros;
+    renderMacroButtons();
+    renderMacroEditor();
+  }
+  function loadMacros() {
+    fetch('/api/macros').then(function (r) { return r.json(); }).then(applyMacros).catch(function () {});
+  }
+  document.getElementById('btnMacrosSave').addEventListener('click', function () {
+    var msgEl = document.getElementById('macrosMsg');
+    var labels = document.querySelectorAll('#macroRows .macro-label');
+    var texts = document.querySelectorAll('#macroRows .macro-text');
+    var list = [];
+    for (var i = 0; i < labels.length; i++) {
+      var l = labels[i].value.trim(), t = texts[i].value.trim();
+      if (!l && !t) continue; // empty row = no macro
+      if (!l || !t) { showMsg(msgEl, 'Row ' + (i + 1) + ': fill in both the label and the text.', false); return; }
+      list.push({ label: l, text: t });
+    }
+    fetch('/api/macros', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ macros: list })
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (data.ok) { applyMacros(data); showMsg(msgEl, 'Saved.', true); }
+      else showMsg(msgEl, 'Not saved: ' + JSON.stringify(data.errors || data.message), false);
+    }).catch(function () { showMsg(msgEl, 'Request failed.', false); });
+  });
+  document.getElementById('btnMacrosDefaults').addEventListener('click', function () {
+    var msgEl = document.getElementById('macrosMsg');
+    fetch('/api/macros/reset', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (data) {
+      applyMacros(data);
+      showMsg(msgEl, 'Defaults restored.', true);
+    }).catch(function () { showMsg(msgEl, 'Request failed.', false); });
+  });
+  loadMacros();
 
   // ---- virtual encoder knob (POST /api/encoder) ----
   function sendEncoder(action) {

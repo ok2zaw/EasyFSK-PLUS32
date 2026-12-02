@@ -19,6 +19,7 @@
 #include "WebInterface.h"
 #include "Version.h"
 #include "WebUpdate.h"
+#include "MacroStore.h"
 #include "PcAudio.h"
 #include "Encoder.h"
 
@@ -169,6 +170,10 @@ bool enqueueAbort() {
 namespace WebUpdate {
 void registerRoutes(AsyncWebServer &) {}
 } // namespace WebUpdate
+
+namespace MacroStore {
+void registerRoutes(AsyncWebServer &) {}
+} // namespace MacroStore
 
 namespace Encoder {
 std::vector<Action> injected;
