@@ -307,6 +307,8 @@ void pushTask(void *) {
         } else {
           doc["tuneHz"] = nullptr;
         }
+        doc["afc"] = frame.afc;
+        doc["afcHz"] = frame.afcHz;
         JsonArray bins = doc["bins"].to<JsonArray>();
         for (uint8_t v : frame.level) bins.add(v);
         String body;

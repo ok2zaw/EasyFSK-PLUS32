@@ -610,6 +610,11 @@
             The web page has its own 🌓 switch in the header.</div>
         </div>
         <div class="field">
+          <label><input type="checkbox" id="afc">AFC (receive follows the signal)</label>
+          <div class="hint">The decoder follows a slightly mistuned or drifting signal: up to half the shift in RTTY,
+            ±100 Hz in CW. Receive only; the saved Mark/Space and the transmit tones do not move. Also in the encoder menu.</div>
+        </div>
+        <div class="field">
           <label><input type="checkbox" id="rxReverse">RTTY RX reverse (REV)</label>
           <div class="hint">Swaps mark and space for decoding, e.g. for a signal received on the other sideband. Uses the Mark/Space tones from the TCI section.</div>
         </div>
@@ -913,6 +918,7 @@
     applyMonitorMode(cfg.rxMonitorMode || 'rtty');
     document.getElementById('cwSpeedWpm').value = cfg.cwSpeedWpm || 20;
     document.getElementById('rxReverse').checked = !!cfg.rxReverse;
+    document.getElementById('afc').checked = !!cfg.afc;
     var tftTheme = cfg.tftTheme === 'light' ? 'light' : 'dark';
     document.getElementById('tftTheme').value = tftTheme;
     document.getElementById('tftThemeToggle').textContent = tftTheme === 'light' ? 'TFT ☀' : 'TFT ☾';
@@ -960,6 +966,7 @@
       uart2Mode: document.getElementById('uart2Mode').value,
       rxMonitorMode: document.getElementById('rxMonitorMode').value,
       rxReverse: document.getElementById('rxReverse').checked,
+      afc: document.getElementById('afc').checked,
       tftTheme: document.getElementById('tftTheme').value,
       cwSpeedWpm: parseInt(document.getElementById('cwSpeedWpm').value, 10),
       tci: {
@@ -1386,12 +1393,14 @@
     });
   }
 
+  function signedHz(v) { v = Number(v) || 0; return (v > 0 ? '+' : '') + v + ' Hz'; }
+
   function applyCwSpectrum(data) {
     document.getElementById('cwDataBadge').textContent = data.signal ? '● Live · signal' : '● Live';
     document.getElementById('cwRxWpm').textContent =
       data.signal && data.rxWpm ? data.rxWpm + ' WPM' : '— WPM · no signal';
-    var tune = data.tuneHz === null || data.tuneHz === undefined ? 'tune —' :
-      'tune ' + (data.tuneHz > 0 ? '+' : '') + data.tuneHz + ' Hz';
+    var tune = data.afc ? 'AFC ' + signedHz(data.afcHz) :
+      (data.tuneHz === null || data.tuneHz === undefined ? 'tune —' : 'tune ' + signedHz(data.tuneHz));
     document.getElementById('cwSquelch').textContent =
       (!data.decoder ? 'decoder off' : (data.signal ? 'open' : 'closed')) + ', ' + tune;
     document.getElementById('cwPitchReadout').textContent = data.markHz + ' Hz · pitch guide';
@@ -1420,9 +1429,8 @@
       data.decoder ? (q > 0 ? (10 * Math.log10(q)).toFixed(1) + ' dB' : '—') : 'decoder off';
     document.getElementById('rttySync').textContent =
       !data.decoder ? '—' : (data.signal ? 'Open' : 'Closed');
-    document.getElementById('rttyTune').textContent =
-      data.tuneHz === null || data.tuneHz === undefined ? '—' :
-      (data.tuneHz > 0 ? '+' : '') + data.tuneHz + ' Hz';
+    document.getElementById('rttyTune').textContent = data.afc ? 'AFC ' + signedHz(data.afcHz) :
+      (data.tuneHz === null || data.tuneHz === undefined ? '—' : signedHz(data.tuneHz));
     document.getElementById('dec1Quality').textContent =
       'framing errors ' + (data.framingErrors || 0);
     document.getElementById('waterfallRange').textContent =

@@ -171,6 +171,55 @@ void test_reverse_decodes_swapped_tones_only_when_enabled() {
   TEST_ASSERT_TRUE(text != "CQ DE OK2ZAW");
 }
 
+void test_retune_follows_offset_signal_without_reset() {
+  Signal sig;
+  sig.offsetHz = 60.0f; // far outside the matched filters' tolerance
+  const std::vector<float> audio = synthesize(encode("CQ CQ DE OK2ZAW OK2ZAW K"), sig);
+
+  RttyDemod plain;
+  const std::string untuned = decode(audio, sig, plain);
+  TEST_ASSERT_TRUE(untuned.find("OK2ZAW") == std::string::npos);
+
+  // Retune during the idle lead-in, as AFC does once the error is known.
+  RttyDemod demod;
+  TEST_ASSERT_TRUE(demod.configure(kFs, sig.baud, sig.markHz, sig.spaceHz));
+  std::string text;
+  char c;
+  for (size_t i = 0; i < audio.size(); ++i) {
+    if (i == 2000) TEST_ASSERT_TRUE(demod.retune(sig.markHz + 60, sig.spaceHz + 60));
+    if (demod.process(audio[i], c)) text += c;
+  }
+  TEST_ASSERT_EQUAL_STRING("CQ CQ DE OK2ZAW OK2ZAW K", text.c_str());
+}
+
+void test_small_retunes_mid_message_do_not_break_decoding() {
+  Signal sig;
+  sig.offsetHz = 20.0f;
+  const std::vector<float> audio = synthesize(encode("RYRYRY THE QUICK BROWN FOX 0123456789"), sig);
+  RttyDemod demod;
+  TEST_ASSERT_TRUE(demod.configure(kFs, sig.baud, sig.markHz, sig.spaceHz));
+  std::string text;
+  char c;
+  // AFC-like: walk the tones 2 Hz at a time towards the signal.
+  float applied = 0;
+  for (size_t i = 0; i < audio.size(); ++i) {
+    if (i % 1000 == 0 && applied < 20.0f) {
+      applied += 2.0f;
+      TEST_ASSERT_TRUE(demod.retune(sig.markHz + applied, sig.spaceHz + applied));
+    }
+    if (demod.process(audio[i], c)) text += c;
+  }
+  TEST_ASSERT_EQUAL_STRING("RYRYRY THE QUICK BROWN FOX 0123456789", text.c_str());
+}
+
+void test_retune_rejects_a_different_shift_or_unconfigured() {
+  RttyDemod demod;
+  TEST_ASSERT_FALSE(demod.retune(2125, 2295));
+  TEST_ASSERT_TRUE(demod.configure(kFs, 45.45f, 2125, 2295));
+  TEST_ASSERT_FALSE(demod.retune(2125, 2550));
+  TEST_ASSERT_TRUE(demod.retune(2100, 2270));
+}
+
 void test_rejects_unusable_configuration() {
   RttyDemod demod;
   TEST_ASSERT_FALSE(demod.configure(kFs, 10.0f, 2125, 2295)); // bit longer than the filter
@@ -191,6 +240,9 @@ int main(int, char **) {
   RUN_TEST(test_noise_only_produces_no_text_and_keeps_squelch_closed);
   RUN_TEST(test_squelch_opens_on_signal);
   RUN_TEST(test_reverse_decodes_swapped_tones_only_when_enabled);
+  RUN_TEST(test_retune_follows_offset_signal_without_reset);
+  RUN_TEST(test_small_retunes_mid_message_do_not_break_decoding);
+  RUN_TEST(test_retune_rejects_a_different_shift_or_unconfigured);
   RUN_TEST(test_rejects_unusable_configuration);
   return UNITY_END();
 }

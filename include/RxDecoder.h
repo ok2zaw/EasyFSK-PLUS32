@@ -27,5 +27,7 @@ bool signalPresent();  // squelch open
 float quality();       // RTTY: tone/reference power; CW: peak/floor (1 = noise)
 uint32_t decodedChars();
 uint32_t framingErrors();
+bool afcEnabled();
+float afcOffsetHz();   // AFC: decoder tones minus configured tones, Hz
 
 } // namespace RxDecoder

@@ -17,10 +17,11 @@
 //   CW    short press  -> edit PITCH (10 Hz steps)
 //         short press  -> confirm + save, back to speed
 //   RTTY  short press  -> menu; turning selects MARK / SHIFT / BAUD /
-//                         REV / EXIT
+//                         REV / AFC / EXIT
 //         short press  -> edit the selected item; turning changes it
 //                         (MARK 10 Hz with space following, SHIFT
-//                         170/200/425/450/850, BAUD 45.45/50/75, REV)
+//                         170/200/425/450/850, BAUD 45.45/50/75, REV,
+//                         AFC on/off)
 //         short press  -> confirm + save, back to the item list
 //         short press on EXIT, or 10 s idle -> leave the menu
 //   both  release after 1..3 s: while editing, set the default value
@@ -42,11 +43,12 @@ class EncoderControl {
     Baud = 6,
     Rev = 7,
     Menu = 8,    // RTTY item list
+    Afc = 9,     // editing (RTTY)
   };
 
   // Items of the RTTY menu list, in order.
-  enum class Item : uint8_t { Mark, Shift, Baud, Rev, Exit };
-  static constexpr uint8_t kItemCount = 5;
+  enum class Item : uint8_t { Mark, Shift, Baud, Rev, Afc, Exit };
+  static constexpr uint8_t kItemCount = 6;
 
   struct Values {
     bool cw = false;
@@ -57,11 +59,12 @@ class EncoderControl {
     uint16_t spaceHz = 2295;
     uint16_t baudX100 = 4545; // 4545 / 5000 / 7500
     bool rxReverse = false;
+    bool afc = false;
   };
 
   // Field bits for Output masks.
   static constexpr uint8_t kSpeed = 1, kPitch = 2, kPcLevel = 4, kTones = 8, kBaud = 16,
-                           kRev = 32;
+                           kRev = 32, kAfc = 64;
 
   struct Output {
     Values values;        // the new values (unchanged ones copied)

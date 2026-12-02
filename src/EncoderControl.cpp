@@ -40,11 +40,14 @@ Target targetFor(Item item) {
     case Item::Shift: return Target::Shift;
     case Item::Baud: return Target::Baud;
     case Item::Rev: return Target::Rev;
+    case Item::Afc: return Target::Afc;
     default: return Target::Menu;
   }
 }
 
-bool isRttyEdit(Target t) { return t >= Target::Mark && t <= Target::Rev; }
+bool isRttyEdit(Target t) {
+  return (t >= Target::Mark && t <= Target::Rev) || t == Target::Afc;
+}
 
 } // namespace
 
@@ -55,6 +58,7 @@ uint8_t EncoderControl::maskFor(Target t) {
     case Target::Shift: return kTones;
     case Target::Baud: return kBaud;
     case Target::Rev: return kRev;
+    case Target::Afc: return kAfc;
     default: return 0;
   }
 }
@@ -71,6 +75,7 @@ bool EncoderControl::unsaved(const Values &v) const {
   if (editMask_ & kTones) return v.markHz != original_.markHz || v.spaceHz != original_.spaceHz;
   if (editMask_ & kBaud) return v.baudX100 != original_.baudX100;
   if (editMask_ & kRev) return v.rxReverse != original_.rxReverse;
+  if (editMask_ & kAfc) return v.afc != original_.afc;
   return false;
 }
 
@@ -87,6 +92,7 @@ void EncoderControl::revert(Output &out) {
   }
   if (editMask_ & kBaud) v.baudX100 = original_.baudX100;
   if (editMask_ & kRev) v.rxReverse = original_.rxReverse;
+  if (editMask_ & kAfc) v.afc = original_.afc;
   out.preview |= editMask_;
   endEdit();
 }
@@ -231,6 +237,12 @@ void EncoderControl::change(Output &out, int8_t steps) {
         out.preview |= kRev;
       }
       break;
+    case Target::Afc:
+      if (steps % 2 != 0) {
+        v.afc = !v.afc;
+        out.preview |= kAfc;
+      }
+      break;
     case Target::None:
       break;
   }
@@ -252,6 +264,7 @@ void EncoderControl::setDefault(Output &out) {
       break;
     case Target::Baud: v.baudX100 = kDefaultBaudX100; break;
     case Target::Rev: v.rxReverse = false; break;
+    case Target::Afc: v.afc = false; break;
     default: return;
   }
   out.preview |= editMask_; // re-applying an unchanged value is harmless
@@ -272,6 +285,7 @@ void EncoderControl::describe(const Values &v, char *out, size_t size) const {
                    static_cast<unsigned>(v.baudX100 % 100));
           break;
         case Item::Rev: snprintf(out, size, "> REV %s", v.rxReverse ? "ON" : "OFF"); break;
+        case Item::Afc: snprintf(out, size, "> AFC %s", v.afc ? "ON" : "OFF"); break;
         case Item::Exit: snprintf(out, size, "> EXIT"); break;
       }
       break;
@@ -288,6 +302,7 @@ void EncoderControl::describe(const Values &v, char *out, size_t size) const {
                static_cast<unsigned>(v.baudX100 % 100), mark);
       break;
     case Target::Rev: snprintf(out, size, "REV %s%s", v.rxReverse ? "ON" : "OFF", mark); break;
+    case Target::Afc: snprintf(out, size, "AFC %s%s", v.afc ? "ON" : "OFF", mark); break;
     case Target::None:
     case Target::Speed:
       break;

@@ -421,6 +421,26 @@ void test_pc_audio_level_defaults_validates_and_round_trips() {
   TEST_ASSERT_EQUAL_UINT8(0, loaded.pcAudioPct);
 }
 
+void test_afc_defaults_off_validates_and_round_trips() {
+  Config cfg;
+  TEST_ASSERT_FALSE(cfg.afc);
+  JsonDocument bad;
+  bad["afc"] = 1;
+  JsonDocument errorDoc;
+  JsonObject errors = errorDoc.to<JsonObject>();
+  TEST_ASSERT_FALSE(configValidate(bad.as<JsonVariantConst>(), cfg, errors));
+  TEST_ASSERT_TRUE(errors["afc"].is<const char *>());
+  JsonDocument good;
+  good["afc"] = true;
+  JsonDocument okErrors;
+  JsonObject none = okErrors.to<JsonObject>();
+  TEST_ASSERT_TRUE(configValidate(good.as<JsonVariantConst>(), cfg, none));
+  TEST_ASSERT_TRUE(configSave(cfg));
+  Config loaded;
+  TEST_ASSERT_TRUE(configLoad(loaded));
+  TEST_ASSERT_TRUE(loaded.afc);
+}
+
 void test_cw_pitch_defaults_validates_and_round_trips() {
   Config cfg;
   TEST_ASSERT_EQUAL_UINT16(700, cfg.cwPitchHz);
@@ -464,5 +484,6 @@ int main(int, char **) {
   RUN_TEST(test_rename_failure_preserves_previous_config);
   RUN_TEST(test_tft_theme_defaults_dark_validates_and_round_trips);
   RUN_TEST(test_pc_audio_level_defaults_validates_and_round_trips);
+  RUN_TEST(test_afc_defaults_off_validates_and_round_trips);
   return UNITY_END();
 }

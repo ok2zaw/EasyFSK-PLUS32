@@ -77,4 +77,9 @@ uint32_t droppedEvents();
 // Spectrum+waterfall frames drawn per second (x10), averaged over ~5 s.
 uint16_t framesPerSecondX10();
 
+// Signal offset from the configured tones (RTTY: mark/space, CW: pitch),
+// measured on the TFT's FFT while the decoder squelch is open; false when
+// there is no valid measurement. Used by the decoder's AFC.
+bool tuningOffset(float &hz);
+
 } // namespace StatusDisplay

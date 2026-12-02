@@ -94,6 +94,9 @@ struct Config {
   // RTTY receive polarity: false = mark is the configured mark tone
   // (tci.markHz, normally the lower 2125 Hz); true = tones swapped (REV).
   bool rxReverse = false;
+  // AFC: the receive decoder follows a slightly mistuned or drifting
+  // signal (RX only; the stored and TX tones do not move).
+  bool afc = false;
   // CW receive pitch: decoder tone, TFT/web tuning guide.
   uint16_t cwPitchHz = 700;
   // TFT colour theme: false = dark (default, night use), true = light

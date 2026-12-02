@@ -23,10 +23,14 @@ const char kFigures[32] = {0,   '3', '\n', '-', ' ', 0,   '8', '7', '\r', '$', '
 } // namespace
 
 void RttyDemod::Tone::setup(float hz, float sampleRate) {
+  setFrequency(hz, sampleRate);
+  clear();
+}
+
+void RttyDemod::Tone::setFrequency(float hz, float sampleRate) {
   const float w = 2.0f * kPi * hz / sampleRate;
   stepRe = cosf(w);
   stepIm = -sinf(w);
-  clear();
 }
 
 void RttyDemod::Tone::clear() {
@@ -67,12 +71,30 @@ bool RttyDemod::configure(float sampleRate, float baud, float markHz, float spac
   samplesPerBit_ = spb;
   bitSamples_ = n;
   reverse_ = reverse;
+  sampleRate_ = sampleRate;
+  shiftHz_ = shift;
   mark_.setup(markHz, sampleRate);
   space_.setup(spaceHz, sampleRate);
   refLow_.setup(lowTone - shift, sampleRate);
   refHigh_.setup(highTone + shift, sampleRate);
   reset();
   enabled_ = true;
+  return true;
+}
+
+bool RttyDemod::retune(float markHz, float spaceHz) {
+  if (!enabled_) return false;
+  const float shift = fabsf(spaceHz - markHz);
+  const float lowTone = markHz < spaceHz ? markHz : spaceHz;
+  const float highTone = markHz < spaceHz ? spaceHz : markHz;
+  if (fabsf(shift - shiftHz_) > 0.5f || lowTone - shift <= 0 ||
+      highTone + shift >= sampleRate_ / 2) {
+    return false;
+  }
+  mark_.setFrequency(markHz, sampleRate_);
+  space_.setFrequency(spaceHz, sampleRate_);
+  refLow_.setFrequency(lowTone - shift, sampleRate_);
+  refHigh_.setFrequency(highTone + shift, sampleRate_);
   return true;
 }
 

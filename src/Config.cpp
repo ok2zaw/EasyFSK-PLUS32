@@ -104,6 +104,7 @@ void configToJson(const Config &cfg, JsonObject out) {
   out["uart2Mode"] = (cfg.uart2Mode == Uart2Mode::Cw) ? "cw" : "fsk2";
   out["rxMonitorMode"] = (cfg.rxMonitorMode == RxMonitorMode::Cw) ? "cw" : "rtty";
   out["rxReverse"] = cfg.rxReverse;
+  out["afc"] = cfg.afc;
   out["cwPitchHz"] = cfg.cwPitchHz;
   out["tftTheme"] = cfg.tftLight ? "light" : "dark";
   out["pcAudioPct"] = cfg.pcAudioPct;
@@ -266,6 +267,16 @@ static bool configMerge(JsonVariantConst in, Config &out, JsonObject errors,
       result.rxReverse = rxReverse.as<bool>();
     } else {
       errors["rxReverse"] = "must be a boolean";
+      ok = false;
+    }
+  }
+
+  JsonVariantConst afc = in["afc"];
+  if (!afc.isNull()) {
+    if (afc.is<bool>()) {
+      result.afc = afc.as<bool>();
+    } else {
+      errors["afc"] = "must be a boolean";
       ok = false;
     }
   }

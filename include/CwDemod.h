@@ -31,6 +31,8 @@ class CwDemod {
  public:
   // Returns false (and stays disabled) for unusable parameters.
   bool configure(float sampleRate, float pitchHz, float initialWpm);
+  // Moves the pitch without resetting timing/threshold state (AFC).
+  bool retune(float pitchHz);
   void reset();
 
   // Feeds one audio sample (any scale; DC is removed). Returns true and sets

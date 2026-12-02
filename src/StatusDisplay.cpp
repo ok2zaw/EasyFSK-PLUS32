@@ -543,12 +543,19 @@ void drawHeader(uint32_t now) {
     text(124, 44, s_pending ? kTheme.text : kTheme.muted, label);
   } else {
     const int error = static_cast<int>(lroundf(s_tuneHz));
-    if (s_tuneValid) {
-      snprintf(label, sizeof(label), "TUNE %+4d Hz", error);
+    if (RxDecoder::afcEnabled()) {
+      // AFC: the decoder's own offset (held while there is no signal).
+      const int afc = static_cast<int>(lroundf(RxDecoder::afcOffsetHz()));
+      snprintf(label, sizeof(label), "AFC  %+4d Hz", afc);
+      text(28, 44, s_tuneValid ? kTheme.good : kTheme.muted, label);
     } else {
-      snprintf(label, sizeof(label), "TUNE   -- Hz");
+      if (s_tuneValid) {
+        snprintf(label, sizeof(label), "TUNE %+4d Hz", error);
+      } else {
+        snprintf(label, sizeof(label), "TUNE   -- Hz");
+      }
+      text(28, 44, s_tuneValid && abs(error) <= 10 ? kTheme.good : kTheme.muted, label);
     }
-    text(28, 44, s_tuneValid && abs(error) <= 10 ? kTheme.good : kTheme.muted, label);
     // Scale: +/-48 px = +/-48 Hz, the decoder's usable range is about +/-40 Hz.
     s_tft.fillRect(105, 43, 110, 9, kTheme.background);
     s_tft.drawFastHLine(108, 47, 104, kTheme.grid);
@@ -692,6 +699,8 @@ void publishFrame() {
   f.rxWpm = static_cast<uint8_t>(lroundf(RxDecoder::wpm()));
   f.tuneValid = s_tuneValid;
   f.tuneHz = static_cast<int16_t>(lroundf(s_tuneHz));
+  f.afc = RxDecoder::afcEnabled();
+  f.afcHz = static_cast<int16_t>(lroundf(RxDecoder::afcOffsetHz()));
   static_assert(RxFeed::SPECTRUM_BINS == kBins, "web and TFT use the same bins");
   for (int16_t x = 0; x < kBins; ++x) {
     f.level[x] = static_cast<uint8_t>((s_db[x] + 60) * 255 / 60);
@@ -1006,5 +1015,11 @@ void appendTxChar(uint8_t asciiByte) {
 
 uint32_t droppedEvents() { return s_dropped; }
 uint16_t framesPerSecondX10() { return s_fpsX10; }
+
+bool tuningOffset(float &hz) {
+  if (!s_tuneValid) return false;
+  hz = s_tuneHz;
+  return true;
+}
 
 } // namespace StatusDisplay

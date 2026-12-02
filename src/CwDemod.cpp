@@ -41,6 +41,14 @@ bool CwDemod::configure(float sampleRate, float pitchHz, float initialWpm) {
   return true;
 }
 
+bool CwDemod::retune(float pitchHz) {
+  if (!enabled_ || pitchHz <= 0 || pitchHz >= sampleRate_ / 2) return false;
+  const float w = 2.0f * kPi * pitchHz / sampleRate_;
+  stepRe_ = cosf(w);
+  stepIm_ = -sinf(w);
+  return true;
+}
+
 void CwDemod::reset() {
   re_ = 1;
   im_ = 0;

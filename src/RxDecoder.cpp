@@ -1,5 +1,7 @@
 #include "RxDecoder.h"
 
+#include <math.h>
+
 #include "AdcMonitor.h"
 #include "Config.h"
 #include "ConfigStore.h"
@@ -29,9 +31,10 @@ struct Params {
   bool reverse = false;
   float pitchHz = 0;
   float cwWpm = 0;
+  bool afc = false;
   bool operator==(const Params &o) const {
     return cw == o.cw && baud == o.baud && markHz == o.markHz && spaceHz == o.spaceHz &&
-           reverse == o.reverse && pitchHz == o.pitchHz && cwWpm == o.cwWpm;
+           reverse == o.reverse && pitchHz == o.pitchHz && cwWpm == o.cwWpm && afc == o.afc;
   }
 };
 
@@ -48,6 +51,30 @@ volatile float s_quality = 0;
 volatile uint32_t s_chars = 0;
 volatile uint32_t s_lost = 0;
 
+// AFC: offset of the decoder's tones from the configured ones (Hz). Follows
+// the FFT tuning measurement while the squelch is open; held when the
+// signal goes; cleared by any configuration change.
+constexpr float AFC_GAIN = 0.15f;      // per 20 ms step (~0.15 s time constant)
+constexpr float AFC_RETUNE_HZ = 1.0f;  // retune the demodulator in 1 Hz steps
+volatile float s_afcHz = 0;
+float s_afcApplied = 0;
+
+void updateAfc() {
+  if (!s_params.afc || !s_active || !s_signal) return;
+  float error;
+  if (!StatusDisplay::tuningOffset(error)) return;
+  // Range: half the shift for RTTY (beyond that the pair would swap), 100 Hz
+  // for CW.
+  const float limit = s_params.cw ? 100.0f : fabsf(s_params.spaceHz - s_params.markHz) / 2;
+  float next = s_afcHz + (error - s_afcHz) * AFC_GAIN;
+  next = next > limit ? limit : (next < -limit ? -limit : next);
+  s_afcHz = next;
+  if (fabsf(next - s_afcApplied) < AFC_RETUNE_HZ) return;
+  const bool ok = s_params.cw ? s_cw.retune(s_params.pitchHz + next)
+                              : s_rtty.retune(s_params.markHz + next, s_params.spaceHz + next);
+  if (ok) s_afcApplied = next;
+}
+
 void applyConfig(bool force) {
   const Config cfg = ConfigStore::get();
   Params p;
@@ -58,6 +85,7 @@ void applyConfig(bool force) {
   p.reverse = cfg.rxReverse;
   p.pitchHz = cfg.cwPitchHz;
   p.cwWpm = cfg.cwSpeedWpm; // initial guess; the decoder follows the sender
+  p.afc = cfg.afc;
   if (!force && p == s_params) return;
   s_params = p;
   bool ok;
@@ -74,6 +102,8 @@ void applyConfig(bool force) {
   s_isCw = p.cw;
   s_active = ok;
   s_signal = false;
+  s_afcHz = 0; // configure() put the tones back on the configured values
+  s_afcApplied = 0;
 }
 
 void decoderTask(void *) {
@@ -109,6 +139,7 @@ void decoderTask(void *) {
       s_quality = cw ? s_cw.quality() : s_rtty.quality();
       s_wpm = cw ? s_cw.wpm() : 0;
     }
+    updateAfc();
     if (lost != 0) {
       s_lost += lost;
       // Timing lost; resynchronize. (Text in progress is dropped.)
@@ -132,5 +163,7 @@ uint32_t decodedChars() { return s_chars; }
 uint32_t framingErrors() { return s_isCw ? 0 : s_rtty.framingErrors(); }
 bool cwMode() { return s_isCw; }
 float wpm() { return s_wpm; }
+bool afcEnabled() { return s_params.afc; }
+float afcOffsetHz() { return s_afcHz; }
 
 } // namespace RxDecoder

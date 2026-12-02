@@ -45,6 +45,7 @@ Values fromConfig(const Config &cfg) {
   v.spaceHz = cfg.tci.spaceHz;
   v.baudX100 = static_cast<uint16_t>(lroundf(cfg.baudRate * 100.0f));
   v.rxReverse = cfg.rxReverse;
+  v.afc = cfg.afc;
   return v;
 }
 
@@ -61,6 +62,7 @@ Values merge(const Values &stored, const Values &pending, uint8_t dirty) {
   }
   if (dirty & EncoderControl::kBaud) v.baudX100 = pending.baudX100;
   if (dirty & EncoderControl::kRev) v.rxReverse = pending.rxReverse;
+  if (dirty & EncoderControl::kAfc) v.afc = pending.afc;
   return v;
 }
 
@@ -74,6 +76,7 @@ void fieldsToJson(const Values &v, uint8_t mask, JsonDocument &doc) {
   }
   if (mask & EncoderControl::kBaud) doc["baudRate"] = v.baudX100 / 100.0f;
   if (mask & EncoderControl::kRev) doc["rxReverse"] = v.rxReverse;
+  if (mask & EncoderControl::kAfc) doc["afc"] = v.afc;
 }
 
 // persist = false: live preview while editing (no flash write).

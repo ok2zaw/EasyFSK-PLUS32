@@ -176,6 +176,11 @@ Front-panel encoder (MCP23017), by the running RX mode:
 | release after 1–3 s | while editing: set the default (700 Hz), confirm with a press; otherwise TFT theme | while editing: set the default (2125 Hz / 170 Hz / 45.45 / REV off), confirm with a press; otherwise TFT theme |
 | hold 3 s | audio level to the PC, live (2 % steps); 1–3 s press = 50 %; short press or 10 s idle returns | same |
 
+The RTTY menu also has **AFC** (after REV): the decoder follows a slightly
+mistuned or drifting signal (up to half the shift; ±100 Hz in CW, where it
+is switched from the web). Receive only — the saved Mark/Space and the TX
+tones do not move; the TFT tuning row then shows `AFC +nn Hz`.
+
 While editing, the change is applied at once (decoder, TFT, TX tones) but
 not saved; `*` on the TFT marks an unsaved value. 10 s without touching the
 knob reverts it and closes the menu. CW speed and the PC level are live and

@@ -147,6 +147,25 @@ void test_tolerates_mistuning() {
   TEST_ASSERT_EQUAL_STRING("CQ DE OK2ZAW", roundTrip("CQ DE OK2ZAW", sig, 20).c_str());
 }
 
+void test_retune_follows_far_mistuned_signal() {
+  Signal sig;
+  sig.offsetHz = 90.0f; // outside the 8 ms window's usable +/-60 Hz
+  const std::vector<float> audio = synthesize("CQ DE OK2ZAW K", sig);
+  CwDemod demod;
+  TEST_ASSERT_TRUE(demod.configure(kFs, sig.pitchHz, 20));
+  std::string text;
+  char c;
+  for (size_t i = 0; i < audio.size(); ++i) {
+    if (i == 1000) TEST_ASSERT_TRUE(demod.retune(sig.pitchHz + 90));
+    if (demod.process(audio[i], c)) text += c;
+  }
+  while (!text.empty() && text.back() == ' ') text.pop_back();
+  TEST_ASSERT_EQUAL_STRING("CQ DE OK2ZAW K", text.c_str());
+
+  CwDemod off;
+  TEST_ASSERT_FALSE(off.retune(700)); // not configured
+}
+
 void test_noise_only_produces_no_text() {
   Signal sig;
   sig.amplitude = 0.0f;
@@ -185,6 +204,7 @@ int main(int, char **) {
   RUN_TEST(test_decodes_with_noise);
   RUN_TEST(test_locks_onto_much_faster_sender_within_two_characters);
   RUN_TEST(test_tolerates_mistuning);
+  RUN_TEST(test_retune_follows_far_mistuned_signal);
   RUN_TEST(test_noise_only_produces_no_text);
   RUN_TEST(test_rejects_unusable_configuration);
   RUN_TEST(test_morse_reverse_lookup_matches_table);

@@ -29,7 +29,9 @@ struct Spectrum {
   uint32_t framingErrors = 0;
   uint8_t rxWpm = 0;         // CW: decoder speed estimate, 0 otherwise
   bool tuneValid = false;
-  int16_t tuneHz = 0;        // RTTY tuning error
+  int16_t tuneHz = 0;        // tuning error (signal minus configured tones)
+  bool afc = false;          // AFC enabled
+  int16_t afcHz = 0;         // AFC offset of the decoder
   uint8_t level[SPECTRUM_BINS] = {}; // 0..255 = -60..0 dBFS
 };
 

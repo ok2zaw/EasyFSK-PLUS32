@@ -31,6 +31,12 @@ class RttyDemod {
   // MAX_BIT_SAMPLES or the parameters are not usable.
   bool configure(float sampleRate, float baud, float markHz, float spaceHz,
                  bool reverse = false);
+
+  // Moves both tones (and the squelch reference filters) without resetting
+  // the decoder state, so a character in progress survives; used by AFC.
+  // The shift must stay the same. Returns false if not configured or the
+  // new tones are unusable.
+  bool retune(float markHz, float spaceHz);
   void reset();
 
   // Feeds one audio sample (any scale; DC is removed). Returns true and sets
@@ -51,6 +57,7 @@ class RttyDemod {
     float histI[MAX_BIT_SAMPLES] = {};
     float histQ[MAX_BIT_SAMPLES] = {};
     void setup(float hz, float sampleRate);
+    void setFrequency(float hz, float sampleRate); // keeps phase and history
     void clear();
     float update(float x, uint16_t pos); // returns |integrated|^2
   };
@@ -59,6 +66,8 @@ class RttyDemod {
 
   bool enabled_ = false;
   bool reverse_ = false;
+  float sampleRate_ = 0;
+  float shiftHz_ = 0;
   float samplesPerBit_ = 0;
   uint16_t bitSamples_ = 0;
   uint16_t pos_ = 0;

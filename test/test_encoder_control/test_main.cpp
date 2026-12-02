@@ -148,6 +148,8 @@ void test_rtty_turning_selects_items_and_exit_closes() {
   TEST_ASSERT_EQUAL_STRING("> BAUD 45.45", k.label().c_str());
   k.send(turn(1));
   TEST_ASSERT_EQUAL_STRING("> REV OFF", k.label().c_str());
+  k.send(turn(1));
+  TEST_ASSERT_EQUAL_STRING("> AFC OFF", k.label().c_str());
   k.send(turn(5));
   TEST_ASSERT_EQUAL(I::Exit, k.c.menuItem());
   TEST_ASSERT_EQUAL_STRING("> EXIT", k.label().c_str());
@@ -222,6 +224,21 @@ void test_shift_baud_rev_edit_and_defaults() {
   TEST_ASSERT_EQUAL_STRING("REV ON*", k.label().c_str());
   k.send(click());
   TEST_ASSERT_TRUE(k.saved.rxReverse);
+}
+
+void test_afc_item_toggles_and_confirms() {
+  Knob k((V()));
+  k.send(click());
+  k.send(turn(4)); // AFC
+  TEST_ASSERT_EQUAL(I::Afc, k.c.menuItem());
+  k.send(click());
+  auto out = k.send(turn(1));
+  TEST_ASSERT_TRUE(k.v.afc);
+  TEST_ASSERT_EQUAL_UINT8(C::kAfc, out.preview);
+  TEST_ASSERT_EQUAL_STRING("AFC ON*", k.label().c_str());
+  out = k.send(click());
+  TEST_ASSERT_EQUAL_UINT8(C::kAfc, out.save);
+  TEST_ASSERT_TRUE(k.saved.afc);
 }
 
 void test_shift_keeps_a_reversed_pair_reversed() {
@@ -325,6 +342,7 @@ int main(int, char **) {
   RUN_TEST(test_confirm_without_change_saves_nothing);
   RUN_TEST(test_mark_clamps_pair_inside_range);
   RUN_TEST(test_shift_baud_rev_edit_and_defaults);
+  RUN_TEST(test_afc_item_toggles_and_confirms);
   RUN_TEST(test_shift_keeps_a_reversed_pair_reversed);
   RUN_TEST(test_rtty_timeout_reverts_and_closes_menu);
   RUN_TEST(test_list_times_out_and_long_press_there_toggles_theme);
