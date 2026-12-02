@@ -8,6 +8,7 @@
 #include "WebConfigApi.h"
 #include "WebTxPolicy.h"
 #include "WebUpdate.h"
+#include "PcAudio.h"
 
 #include <ESPAsyncWebServer.h>
 #include <AsyncJson.h>
@@ -105,6 +106,7 @@ void handleGetSystem(AsyncWebServerRequest *request) {
   const esp_partition_t *running = esp_ota_get_running_partition();
   root["appSlot"] = running != nullptr ? running->label : "?";
   root["resetReason"] = static_cast<int>(esp_reset_reason());
+  root["pcAudio"] = PcAudio::stateName(); // MCP4017: ok | missing | off
   String body;
   serializeJson(doc, body);
   request->send(200, "application/json", body);

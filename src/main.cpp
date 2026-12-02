@@ -27,6 +27,7 @@
 #include "WinkeyEmulator.h"
 #include "McpIo.h"
 #include "Encoder.h"
+#include "PcAudio.h"
 #include "KeyRouter.h"
 #include "StatusDisplay.h"
 #include "WebInterface.h"
@@ -74,7 +75,8 @@ void setup() {
   // display or I/O failure never asserts PTT or keying.
   McpIo::begin();
   KeyRouter::begin();
-  Encoder::begin(); // long press: TFT dark/light
+  Encoder::begin(); // CW speed/pitch, PC audio level, TFT theme
+  PcAudio::begin(); // MCP4017: stored TRX->PC level (volatile chip)
   StatusDisplay::begin();
   StatusDisplay::showSplash(cfg.callsign, FW_VERSION, cfg.pttLeadMs, cfg.pttTailMs);
 

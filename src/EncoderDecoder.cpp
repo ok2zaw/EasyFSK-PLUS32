@@ -8,7 +8,7 @@ EncoderDecoder::Events EncoderDecoder::update(uint32_t nowMs, bool a, bool b, bo
     ab_ = ab;
     rawDown_ = down_ = buttonDown;
     rawSinceMs_ = downSinceMs_ = nowMs;
-    longFired_ = buttonDown; // held at start-up: not a press
+    holdFired_ = buttonDown; // held at start-up: not a press
     return ev;
   }
 
@@ -37,15 +37,20 @@ EncoderDecoder::Events EncoderDecoder::update(uint32_t nowMs, bool a, bool b, bo
   if (rawDown_ != down_ && nowMs - rawSinceMs_ >= kDebounceMs) {
     down_ = rawDown_;
     if (down_) {
-      downSinceMs_ = nowMs;
-      longFired_ = false;
-    } else if (!longFired_) {
-      ev.click = true;
+      downSinceMs_ = rawSinceMs_;
+      holdFired_ = false;
+    } else if (!holdFired_) {
+      const uint32_t held = rawSinceMs_ - downSinceMs_;
+      if (held >= kLongPressMs) {
+        ev.longPress = true;
+      } else {
+        ev.click = true;
+      }
     }
   }
-  if (down_ && !longFired_ && nowMs - downSinceMs_ >= kLongPressMs) {
-    longFired_ = true;
-    ev.longPress = true;
+  if (down_ && !holdFired_ && nowMs - downSinceMs_ >= kHoldMs) {
+    holdFired_ = true;
+    ev.hold = true;
   }
   return ev;
 }

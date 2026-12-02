@@ -106,6 +106,7 @@ void configToJson(const Config &cfg, JsonObject out) {
   out["rxReverse"] = cfg.rxReverse;
   out["cwPitchHz"] = cfg.cwPitchHz;
   out["tftTheme"] = cfg.tftLight ? "light" : "dark";
+  out["pcAudioPct"] = cfg.pcAudioPct;
   out["cwSpeedWpm"] = cfg.cwSpeedWpm;
 
   JsonObject net = out["network"].to<JsonObject>();
@@ -292,6 +293,17 @@ static bool configMerge(JsonVariantConst in, Config &out, JsonObject errors,
       result.cwPitchHz = static_cast<uint16_t>(v);
     } else {
       errors["cwPitchHz"] = "must be an integer from 300-1200";
+      ok = false;
+    }
+  }
+
+  JsonVariantConst pcAudioPct = in["pcAudioPct"];
+  if (!pcAudioPct.isNull()) {
+    const long v = pcAudioPct.is<long>() ? pcAudioPct.as<long>() : -1;
+    if (v >= 0 && v <= 100) {
+      result.pcAudioPct = static_cast<uint8_t>(v);
+    } else {
+      errors["pcAudioPct"] = "must be an integer from 0-100";
       ok = false;
     }
   }

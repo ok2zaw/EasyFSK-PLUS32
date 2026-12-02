@@ -143,6 +143,7 @@ char s_speed[20] = "";
 volatile uint8_t s_encTarget = 0;
 volatile uint8_t s_encWpm = 0;
 volatile uint16_t s_encPitch = 0;
+volatile uint8_t s_encPcPct = 0;
 volatile uint32_t s_encChangedMs = 0;
 volatile bool s_encFresh = false;
 char s_status[12] = "RX";
@@ -505,10 +506,18 @@ void drawHeader(uint32_t now) {
   }
   text(112, 30, editSpeed ? kTheme.accent : kTheme.text, label);
   const bool clip = static_cast<int32_t>(s_clipUntilMs - now) > 0;
-  text(243, 30, clip ? C_CLIP : kTheme.muted, "IN");
+  // IN = ADC peak level (manual trim, nothing in firmware sets it). Same
+  // zones as the web meter: up to 70 % fine, 70-90 % high, 90 %+ or clipping
+  // too much. Ticks: 5 % (no-signal noise reference) and 70 %.
+  const uint16_t levelColor = clip || s_levelPct >= 90 ? C_CLIP
+                              : s_levelPct >= 70       ? C_WARN
+                                                       : kTheme.mark;
+  text(243, 30, clip || s_levelPct >= 70 ? levelColor : kTheme.muted, "IN");
   const int16_t level = static_cast<int16_t>(s_levelPct * 47 / 100);
-  s_tft.fillRect(263, 30, level, 7, clip ? C_CLIP : kTheme.mark);
+  s_tft.fillRect(263, 30, level, 7, levelColor);
   s_tft.fillRect(263 + level, 30, 47 - level, 7, kTheme.grid);
+  s_tft.drawFastVLine(263 + 2, 30, 7, kTheme.muted);  // 5 %
+  s_tft.drawFastVLine(263 + 33, 30, 7, kTheme.muted); // 70 %
 
   // Row 44: while receiving the RTTY tuning indicator (as in the demo),
   // while transmitting the TX source, polarity and pending buffer. The
@@ -543,8 +552,17 @@ void drawHeader(uint32_t now) {
       s_tft.fillTriangle(cursor - 3, 43, cursor + 3, 43, cursor, 47, kTheme.mark);
     }
   }
-  snprintf(label, sizeof(label), "%15s", s_haveAudio ? s_net : "NO AUDIO");
-  text(314 - 15 * 6, 44, s_haveAudio ? kTheme.muted : C_WARN, label);
+  // Right: PC audio level while the knob adjusts it, else IP / NO AUDIO.
+  if (s_encTarget == 3) {
+    snprintf(label, sizeof(label), "%15s", "");
+    char level[16];
+    snprintf(level, sizeof(level), "PC AF %3u%%", static_cast<unsigned>(s_encPcPct));
+    memcpy(label + 15 - strlen(level), level, strlen(level));
+    text(314 - 15 * 6, 44, kTheme.accent, label);
+  } else {
+    snprintf(label, sizeof(label), "%15s", s_haveAudio ? s_net : "NO AUDIO");
+    text(314 - 15 * 6, 44, s_haveAudio ? kTheme.muted : C_WARN, label);
+  }
 }
 
 void drawFooter() {
@@ -921,10 +939,12 @@ void showSplash(const char *callsign, const char *fwVersion, uint16_t pttLeadMs,
   post(e);
 }
 
-void showEncoder(uint8_t target, uint8_t speedWpm, uint16_t pitchHz, bool changed) {
+void showEncoder(uint8_t target, uint8_t speedWpm, uint16_t pitchHz, uint8_t pcLevelPct,
+                 bool changed) {
   s_encTarget = target;
   s_encWpm = speedWpm;
   s_encPitch = pitchHz;
+  s_encPcPct = pcLevelPct;
   if (changed) {
     s_encChangedMs = millis();
     s_encFresh = true;

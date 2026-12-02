@@ -38,6 +38,13 @@ void setOutputDeferred(uint8_t pin, bool high);
 // Reads GPIOA/GPIOB input levels. Returns false on bus error/timeout.
 bool readInputs(uint16_t &levels, uint32_t timeoutMs = 20);
 
+// Other single-byte I2C devices on the same bus (MCP4017 digipot), under
+// the same bus lock. Work whenever the bus was started, even if the
+// MCP23017 itself did not answer. False on NACK, timeout or no bus.
+bool busReady();
+bool writeDeviceByte(uint8_t addr, uint8_t value, uint32_t timeoutMs = 20);
+bool readDeviceByte(uint8_t addr, uint8_t &value, uint32_t timeoutMs = 20);
+
 // Diagnostics.
 uint32_t errorCount();
 

@@ -173,9 +173,17 @@ Front-panel encoder (MCP23017), by the running RX mode:
 |---|---|---|
 | rotate | CW speed, 1 WPM per step | — (later: fine tuning) |
 | short press | rotation switches to CW pitch (10 Hz per step); press again or 10 s idle returns to speed | — |
-| long press (1 s) | TFT theme dark / light | TFT theme dark / light |
+| hold 3 s | rotation sets the audio level to the PC (2 % per step); short press or 10 s idle returns | same |
+| release after 1–3 s | TFT theme dark / light | TFT theme dark / light |
 
 Changes show on the TFT at once and are saved 0.4 s after the knob rests.
+
+Audio levels: the level **from the TRX to the PC sound card** is set by an
+MCP4017 digipot (I²C 0x2F, config `pcAudioPct`, 0–100 %, also a slider on
+the web Status tab; restored at every start because the chip is volatile).
+The level **into the ESP ADC (GPIO34)** is a manual trim on the board:
+keep the TFT `IN` bar / web ADC meter below 70 % on signals, never in the
+red (90 % or clipping); no-signal noise around 5 %.
 
 The web UI also has a **Backup / Update** tab to download/upload
 `config.json` directly.

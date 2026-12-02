@@ -321,8 +321,11 @@ Zjištění z desky (1. 12. 2026):
    PC** (větev OZ3) a ovládá se enkodérem. Zisk do ADC (GPIO34, větev
    OZ2) se nastavuje **ručně trimrem**. Uživatel musí úroveň držet
    v rozsahu podle ukazatele IN na TFT a ve webu; firmware ji neřídí.
-   Zbývá rozhodnout gesto enkodéru pro úroveň do PC (návrh uživatele:
-   dlouhý stisk 2–3 s) a výchozí/uloženou hodnotu.
+   Ve firmwaru: `PcAudio` (zápis s ověřením zpětným čtením, uložená
+   hodnota `pcAudioPct`, výchozí 50 %, opakování po 5 s, když čip chybí),
+   na enkodéru podržení alespoň 3 s, ve webu posuvník. Pokud se ve
+   finálním zapojení úroveň s vyšší hodnotou snižuje, nastavit
+   `PC_AUDIO_WIPER_INVERT` v `Pins.h`. Na HW zatím neověřeno.
 
 Tyto body nevyžadují další GPIO J1. Mohou změnit hodnoty součástek,
 způsob obsluhy enkodéru nebo využití rezervy MCP.

@@ -393,6 +393,34 @@ void test_tft_theme_defaults_dark_validates_and_round_trips() {
   TEST_ASSERT_EQUAL_STRING("light", out["tftTheme"]);
 }
 
+void test_pc_audio_level_defaults_validates_and_round_trips() {
+  Config cfg;
+  TEST_ASSERT_EQUAL_UINT8(50, cfg.pcAudioPct);
+  JsonDocument bad;
+  bad["pcAudioPct"] = 101;
+  JsonDocument errorDoc;
+  JsonObject errors = errorDoc.to<JsonObject>();
+  TEST_ASSERT_FALSE(configValidate(bad.as<JsonVariantConst>(), cfg, errors));
+  TEST_ASSERT_TRUE(errors["pcAudioPct"].is<const char *>());
+  JsonDocument neg;
+  neg["pcAudioPct"] = -1;
+  JsonDocument errorDoc2;
+  JsonObject errors2 = errorDoc2.to<JsonObject>();
+  TEST_ASSERT_FALSE(configValidate(neg.as<JsonVariantConst>(), cfg, errors2));
+  TEST_ASSERT_EQUAL_UINT8(50, cfg.pcAudioPct);
+
+  JsonDocument good;
+  good["pcAudioPct"] = 0;
+  JsonDocument okErrors;
+  JsonObject none = okErrors.to<JsonObject>();
+  TEST_ASSERT_TRUE(configValidate(good.as<JsonVariantConst>(), cfg, none));
+  TEST_ASSERT_EQUAL_UINT8(0, cfg.pcAudioPct);
+  TEST_ASSERT_TRUE(configSave(cfg));
+  Config loaded;
+  TEST_ASSERT_TRUE(configLoad(loaded));
+  TEST_ASSERT_EQUAL_UINT8(0, loaded.pcAudioPct);
+}
+
 void test_cw_pitch_defaults_validates_and_round_trips() {
   Config cfg;
   TEST_ASSERT_EQUAL_UINT16(700, cfg.cwPitchHz);
@@ -435,5 +463,6 @@ int main(int, char **) {
   RUN_TEST(test_partial_write_failure_preserves_previous_config);
   RUN_TEST(test_rename_failure_preserves_previous_config);
   RUN_TEST(test_tft_theme_defaults_dark_validates_and_round_trips);
+  RUN_TEST(test_pc_audio_level_defaults_validates_and_round_trips);
   return UNITY_END();
 }

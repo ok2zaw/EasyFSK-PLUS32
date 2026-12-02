@@ -276,6 +276,16 @@
         <div class="item"><div class="label">Link</div><div class="value" id="sysLink">—</div></div>
       </div>
     </div>
+    <div class="card">
+      <h2>Audio to PC</h2>
+      <div class="field">
+        <label for="pcAudioPct">Level from the TRX to the PC sound card: <strong id="pcAudioValue">—</strong></label>
+        <input type="range" id="pcAudioPct" min="0" max="100" step="1" value="50" style="width:100%;">
+        <div class="hint">Set by the MCP4017 digipot and saved. Also on the encoder: hold the button 3 s, turn, short press to finish.
+          Digipot: <strong id="pcAudioState">—</strong>.
+          The level into the ESP decoder (ADC) is a manual trim on the board; see the ADC meter on the RTTY / CW tabs.</div>
+      </div>
+    </div>
   </section>
 
   <!-- RTTY MONITOR -->
@@ -846,6 +856,10 @@
   });
 
   function fillConfigForm(cfg) {
+    if (Number.isFinite(cfg.pcAudioPct)) {
+      document.getElementById('pcAudioPct').value = cfg.pcAudioPct;
+      document.getElementById('pcAudioValue').textContent = cfg.pcAudioPct + ' %';
+    }
     document.getElementById('callsign').value = cfg.callsign || '';
     document.getElementById('baudRate').value = String(cfg.baudRate);
     document.getElementById('polarity').value = cfg.polarity;
@@ -1349,8 +1363,25 @@
       document.getElementById('sysIp').textContent = s.ip || '—';
       document.getElementById('sysHeap').textContent = s.heapFree ? (Math.round(s.heapFree / 1024) + ' KB') : '—';
       document.getElementById('sysLink').textContent = s.linkUp ? 'up' : 'down';
+      var pcStates = { ok: 'OK', missing: 'not found (check I²C / fitting)', off: 'not available (no I²C bus)' };
+      document.getElementById('pcAudioState').textContent = pcStates[s.pcAudio] || '—';
     }).catch(function () {});
   }
+
+  // ---- audio to PC (MCP4017): saved 300 ms after the slider stops ----
+  var pcAudioTimer = null;
+  var pcAudioSlider = document.getElementById('pcAudioPct');
+  pcAudioSlider.addEventListener('input', function () {
+    document.getElementById('pcAudioValue').textContent = pcAudioSlider.value + ' %';
+    clearTimeout(pcAudioTimer);
+    pcAudioTimer = setTimeout(function () {
+      fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pcAudioPct: parseInt(pcAudioSlider.value, 10) })
+      });
+    }, 300);
+  });
   loadSystem();
   setInterval(loadSystem, 10000);
 
@@ -1408,6 +1439,15 @@
     document.getElementById('cwAdcOverloadWarning').hidden = true;
   }
 
+  // The ADC gain is a manual trim on the board: tell the user which way
+  // to turn it. Zones match the TFT "IN" bar.
+  function adcGuidance(level, clipped) {
+    if (clipped || level >= 90) return 'Too high: turn the ADC trim down';
+    if (level >= 70) return 'High: little headroom, turn the ADC trim down a bit';
+    if (level < 2) return 'Very low: no audio, or turn the ADC trim up';
+    return 'OK';
+  }
+
   function applyAdc(data) {
     if (!data.available || !Number.isFinite(data.levelPct)) {
       lastAdcUpdateAt = 0;
@@ -1423,7 +1463,8 @@
     panel.classList.toggle('warning-level', !clipped && level >= 70 && level < 90);
     panel.classList.toggle('high-level', level >= 90);
     document.getElementById('adcLevelValue').textContent = level + '%';
-    document.getElementById('adcLevelState').textContent = clipped ? 'Overload detected' : 'Live peak level';
+    var guidance = adcGuidance(level, clipped);
+    document.getElementById('adcLevelState').textContent = guidance;
     document.getElementById('adcLevelMeter').setAttribute('aria-valuenow', String(level));
     document.getElementById('adcLevelFill').style.width = level + '%';
     document.getElementById('adcOverloadWarning').hidden = !clipped;
@@ -1433,7 +1474,7 @@
     cwPanel.classList.toggle('warning-level', !clipped && level >= 70 && level < 90);
     cwPanel.classList.toggle('high-level', level >= 90);
     document.getElementById('cwAdcLevelValue').textContent = level + '%';
-    document.getElementById('cwAdcLevelState').textContent = clipped ? 'Overload detected' : 'Live peak level';
+    document.getElementById('cwAdcLevelState').textContent = guidance;
     document.getElementById('cwAdcLevelMeter').setAttribute('aria-valuenow', String(level));
     document.getElementById('cwAdcLevelFill').style.width = level + '%';
     document.getElementById('cwAdcOverloadWarning').hidden = !clipped;

@@ -95,6 +95,11 @@
 #define I2C_SCL_PIN 33 // J1/10 SCL
 #define I2C_FREQ_HZ 400000
 #define MCP23017_ADDR 0x20 // A0/A1/A2 = GND
+// MCP4017 digital rheostat (7-bit, fixed address 0x2F): audio level from
+// the TRX to the PC sound card (OZ3 branch). Set PC_AUDIO_WIPER_INVERT to
+// 1 if a higher wiper value lowers the level in the final circuit.
+#define MCP4017_ADDR 0x2F
+#define PC_AUDIO_WIPER_INVERT 0
 
 // MCP23017 bit numbers: 0-7 = GPA0-GPA7, 8-15 = GPB0-GPB7.
 #define MCP_ENC_A 0       // input, encoder A (encoder firmware not implemented)

@@ -22,6 +22,7 @@ struct Bench {
   int steps = 0;
   int clicks = 0;
   int longs = 0;
+  int holds = 0;
 
   void tick(uint32_t ms = 3) {
     now += ms;
@@ -29,6 +30,7 @@ struct Bench {
     steps += ev.steps;
     clicks += ev.click;
     longs += ev.longPress;
+    holds += ev.hold;
   }
   void turn(const uint8_t *seq) {
     for (int i = 0; i < 4; ++i) {
@@ -87,19 +89,33 @@ void test_short_press_is_a_click_after_release() {
   TEST_ASSERT_EQUAL(0, b.longs);
 }
 
-void test_long_press_fires_once_while_held_and_no_click() {
+void test_release_after_one_to_three_seconds_is_a_long_press() {
   Bench b;
   b.tick();
   b.button = true;
-  b.hold(990);
-  TEST_ASSERT_EQUAL(0, b.longs);
-  b.hold(60);
+  b.hold(1500);
+  TEST_ASSERT_EQUAL(0, b.longs); // decided on release
+  b.button = false;
+  b.hold(50);
   TEST_ASSERT_EQUAL(1, b.longs);
+  TEST_ASSERT_EQUAL(0, b.clicks);
+  TEST_ASSERT_EQUAL(0, b.holds);
+}
+
+void test_three_second_hold_fires_once_while_held_and_nothing_on_release() {
+  Bench b;
+  b.tick();
+  b.button = true;
+  b.hold(2950);
+  TEST_ASSERT_EQUAL(0, b.holds);
+  b.hold(100);
+  TEST_ASSERT_EQUAL(1, b.holds);
   b.hold(3000);
-  TEST_ASSERT_EQUAL(1, b.longs);
+  TEST_ASSERT_EQUAL(1, b.holds);
   b.button = false;
   b.hold(50);
   TEST_ASSERT_EQUAL(0, b.clicks);
+  TEST_ASSERT_EQUAL(0, b.longs);
 }
 
 void test_button_bounce_and_glitches_are_ignored() {
@@ -117,10 +133,11 @@ void test_button_held_at_start_is_not_a_press() {
   Bench b;
   b.button = true;
   b.tick();
-  b.hold(2000);
+  b.hold(4000);
   b.button = false;
   b.hold(50);
   TEST_ASSERT_EQUAL(0, b.longs);
+  TEST_ASSERT_EQUAL(0, b.holds);
   TEST_ASSERT_EQUAL(0, b.clicks);
 }
 
@@ -130,7 +147,8 @@ int main(int, char **) {
   RUN_TEST(test_contact_bounce_does_not_step);
   RUN_TEST(test_missed_sample_costs_at_most_one_step);
   RUN_TEST(test_short_press_is_a_click_after_release);
-  RUN_TEST(test_long_press_fires_once_while_held_and_no_click);
+  RUN_TEST(test_release_after_one_to_three_seconds_is_a_long_press);
+  RUN_TEST(test_three_second_hold_fires_once_while_held_and_nothing_on_release);
   RUN_TEST(test_button_bounce_and_glitches_are_ignored);
   RUN_TEST(test_button_held_at_start_is_not_a_press);
   return UNITY_END();

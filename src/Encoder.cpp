@@ -25,10 +25,11 @@ volatile bool s_toggleWanted = false;
 
 constexpr uint32_t kSaveDelayMs = 400; // save once the knob rests
 
-void saveValues(bool speed, uint8_t wpm, bool pitch, uint16_t hz) {
+void saveValues(bool speed, uint8_t wpm, bool pitch, uint16_t hz, bool level, uint8_t pct) {
   JsonDocument doc;
   if (speed) doc["cwSpeedWpm"] = wpm;
   if (pitch) doc["cwPitchHz"] = hz;
+  if (level) doc["pcAudioPct"] = pct;
   JsonDocument errDoc;
   if (!ConfigStore::applyAndSave(doc.as<JsonVariantConst>(), errDoc.to<JsonObject>())) {
     Serial.println(F("Encoder: CW setting not saved"));
@@ -39,8 +40,8 @@ void encoderTask(void *) {
   EncoderDecoder decoder;
   EncoderControl control;
   // Values edited but not saved yet (fast turning accumulates here).
-  bool speedDirty = false, pitchDirty = false;
-  uint8_t wpm = 0;
+  bool speedDirty = false, pitchDirty = false, levelDirty = false;
+  uint8_t wpm = 0, level = 0;
   uint16_t pitch = 0;
   uint32_t lastChangeMs = 0;
   EncoderControl::Target shownTarget = EncoderControl::Target::None;
@@ -61,7 +62,9 @@ void encoderTask(void *) {
       const Config cfg = ConfigStore::get();
       if (!speedDirty) wpm = cfg.cwSpeedWpm;
       if (!pitchDirty) pitch = cfg.cwPitchHz;
-      const auto out = control.handle(now, ev, cfg.rxMonitorMode == RxMonitorMode::Cw, wpm, pitch);
+      if (!levelDirty) level = cfg.pcAudioPct;
+      const auto out =
+          control.handle(now, ev, cfg.rxMonitorMode == RxMonitorMode::Cw, wpm, pitch, level);
       if (out.setSpeed) {
         wpm = out.speedWpm;
         speedDirty = true;
@@ -70,19 +73,25 @@ void encoderTask(void *) {
         pitch = out.pitchHz;
         pitchDirty = true;
       }
-      const bool changed = out.setSpeed || out.setPitch;
+      if (out.setPcLevel) {
+        level = out.pcLevelPct;
+        levelDirty = true;
+      }
+      const bool changed = out.setSpeed || out.setPitch || out.setPcLevel;
       if (changed) lastChangeMs = now;
       if (changed || control.target() != shownTarget) {
         shownTarget = control.target();
-        StatusDisplay::showEncoder(static_cast<uint8_t>(shownTarget), wpm, pitch, changed);
+        StatusDisplay::showEncoder(static_cast<uint8_t>(shownTarget), wpm, pitch, level, changed);
       }
       if (out.toggleTheme) s_toggleWanted = true;
     }
 
     // Flash writes are slow: never inside the poll step, and coalesced.
-    if ((speedDirty || pitchDirty) && now - lastChangeMs >= kSaveDelayMs) {
-      saveValues(speedDirty, wpm, pitchDirty, pitch);
-      speedDirty = pitchDirty = false;
+    // The digipot follows the saved config (PcAudio), so the PC level is
+    // heard 0.4 s after the knob rests; the TFT shows it at once.
+    if ((speedDirty || pitchDirty || levelDirty) && now - lastChangeMs >= kSaveDelayMs) {
+      saveValues(speedDirty, wpm, pitchDirty, pitch, levelDirty, level);
+      speedDirty = pitchDirty = levelDirty = false;
     }
     if (s_toggleWanted) {
       s_toggleWanted = false;

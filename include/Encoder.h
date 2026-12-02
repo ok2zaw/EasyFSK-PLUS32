@@ -8,8 +8,9 @@
 // low-priority task on core 0 (EncoderDecoder does the decoding).
 //
 // Actions by mode (EncoderControl.h): in CW the knob sets the CW speed, a
-// short press switches it to the CW pitch; a long press (1 s) toggles the
-// TFT theme in every mode. Changes show on the TFT at once and are saved
+// short press switches it to the CW pitch; in every mode holding 3 s
+// switches it to the PC audio level (MCP4017) and releasing after 1-3 s
+// toggles the TFT theme. Changes show on the TFT at once and are saved
 // to the config 0.4 s after the knob rests.
 //
 // Without the MCP (TFT legacy wiring, or the MCP did not answer) begin()

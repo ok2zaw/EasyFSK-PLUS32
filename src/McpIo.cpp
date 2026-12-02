@@ -36,6 +36,7 @@ constexpr uint32_t SERVICE_PERIOD_MS = 10;
 
 SemaphoreHandle_t s_mutex = nullptr;
 bool s_ready = false;
+bool s_busUp = false; // Wire started (independent of the MCP answering)
 uint16_t s_olat = OLAT_INITIAL; // guarded by s_mutex
 uint32_t s_errors = 0;
 
@@ -123,6 +124,7 @@ bool begin() {
 
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN, I2C_FREQ_HZ);
   Wire.setTimeOut(10);
+  s_busUp = true;
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   s_olat = OLAT_INITIAL;
@@ -172,6 +174,27 @@ bool readInputs(uint16_t &levels, uint32_t timeoutMs) {
   }
   const bool ok = readPair(REG_GPIOA, levels);
   if (!ok) s_errors++;
+  xSemaphoreGive(s_mutex);
+  return ok;
+}
+
+bool busReady() { return s_busUp && s_mutex != nullptr; }
+
+bool writeDeviceByte(uint8_t addr, uint8_t value, uint32_t timeoutMs) {
+  if (!busReady()) return false;
+  if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) return false;
+  Wire.beginTransmission(addr);
+  Wire.write(value);
+  const bool ok = Wire.endTransmission() == 0;
+  xSemaphoreGive(s_mutex);
+  return ok;
+}
+
+bool readDeviceByte(uint8_t addr, uint8_t &value, uint32_t timeoutMs) {
+  if (!busReady()) return false;
+  if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) return false;
+  const bool ok = Wire.requestFrom(addr, static_cast<uint8_t>(1)) == 1;
+  if (ok) value = static_cast<uint8_t>(Wire.read());
   xSemaphoreGive(s_mutex);
   return ok;
 }

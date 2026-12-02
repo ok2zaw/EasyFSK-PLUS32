@@ -19,6 +19,7 @@
 #include "WebInterface.h"
 #include "Version.h"
 #include "WebUpdate.h"
+#include "PcAudio.h"
 
 EspMock ESP;
 ETHClass ETH;
@@ -167,6 +168,10 @@ bool enqueueAbort() {
 namespace WebUpdate {
 void registerRoutes(AsyncWebServer &) {}
 } // namespace WebUpdate
+
+namespace PcAudio {
+const char *stateName() { return "off"; }
+} // namespace PcAudio
 
 namespace FskTimer {
 
