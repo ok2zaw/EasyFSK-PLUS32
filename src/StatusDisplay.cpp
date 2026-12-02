@@ -146,7 +146,8 @@ uint32_t s_fpsSinceMs = 0;
 volatile uint8_t s_encTarget = 0;
 volatile uint8_t s_encWpm = 0;
 volatile uint16_t s_encPitch = 0;
-volatile uint8_t s_encPcPct = 0;
+char s_encLabel[16] = "";
+portMUX_TYPE s_encMux = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t s_encChangedMs = 0;
 volatile bool s_encFresh = false;
 char s_status[12] = "RX";
@@ -477,7 +478,9 @@ void drawHeader(uint32_t now) {
   // edited one in the accent colour.
   const bool encRecent = s_encFresh && now - s_encChangedMs < 3000;
   const bool editPitch = s_scene.cw && s_encTarget == 2;
-  const bool editSpeed = s_scene.cw && s_encTarget == 1 && encRecent;
+  const bool editSpeed = (s_scene.cw && s_encTarget == 1 && encRecent) ||
+                         (!s_scene.cw && s_encTarget >= 5); // SHIFT / BAUD / REV
+  const bool editTones = !s_scene.cw && s_encTarget == 4;   // MARK
   if (s_scene.cw) {
     const int pitch = encRecent && s_encPitch ? s_encPitch : static_cast<int>(s_scene.mark);
     snprintf(label, sizeof(label), "CW %4d", pitch);
@@ -485,9 +488,9 @@ void drawHeader(uint32_t now) {
     text(60, 30, kTheme.muted, editPitch ? "Hz <>  " : "       ");
   } else {
     snprintf(label, sizeof(label), "M %4d", static_cast<int>(s_scene.mark));
-    text(8, 30, kTheme.mark, label);
+    text(8, 30, editTones ? kTheme.accent : kTheme.mark, label);
     snprintf(label, sizeof(label), "S %4d", static_cast<int>(s_scene.space));
-    text(60, 30, kTheme.space, label);
+    text(60, 30, editTones ? kTheme.accent : kTheme.space, label);
   }
   if (s_scene.cw) {
     // TX speed from the config, RX speed estimated by the CW decoder.
@@ -556,11 +559,12 @@ void drawHeader(uint32_t now) {
     }
   }
   // Right: PC audio level while the knob adjusts it, else IP / NO AUDIO.
-  if (s_encTarget == 3) {
-    snprintf(label, sizeof(label), "%15s", "");
-    char level[16];
-    snprintf(level, sizeof(level), "PC AF %3u%%", static_cast<unsigned>(s_encPcPct));
-    memcpy(label + 15 - strlen(level), level, strlen(level));
+  char edit[16];
+  portENTER_CRITICAL(&s_encMux);
+  strlcpy(edit, s_encLabel, sizeof(edit));
+  portEXIT_CRITICAL(&s_encMux);
+  if (edit[0] != '\0') {
+    snprintf(label, sizeof(label), "%15s", edit);
     text(314 - 15 * 6, 44, kTheme.accent, label);
   } else {
     snprintf(label, sizeof(label), "%15s", s_haveAudio ? s_net : "NO AUDIO");
@@ -949,12 +953,14 @@ void showSplash(const char *callsign, const char *fwVersion, uint16_t pttLeadMs,
   post(e);
 }
 
-void showEncoder(uint8_t target, uint8_t speedWpm, uint16_t pitchHz, uint8_t pcLevelPct,
+void showEncoder(uint8_t target, uint8_t speedWpm, uint16_t pitchHz, const char *label,
                  bool changed) {
   s_encTarget = target;
   s_encWpm = speedWpm;
   s_encPitch = pitchHz;
-  s_encPcPct = pcLevelPct;
+  portENTER_CRITICAL(&s_encMux);
+  strlcpy(s_encLabel, label != nullptr ? label : "", sizeof(s_encLabel));
+  portEXIT_CRITICAL(&s_encMux);
   if (changed) {
     s_encChangedMs = millis();
     s_encFresh = true;

@@ -169,13 +169,16 @@ from the **TFT** button in the web header or the Configuration tab.
 
 Front-panel encoder (MCP23017), by the running RX mode:
 
-| | CW | RTTY |
+| | CW | RTTY / FSK |
 |---|---|---|
-| rotate | CW speed, 1 WPM per step | — (later: fine tuning) |
-| short press | rotation switches to CW pitch (10 Hz per step); press again or 10 s idle returns to speed | — |
-| hold 3 s | rotation sets the audio level to the PC (2 % per step); short press or 10 s idle returns | same |
-| release after 1–3 s | TFT theme dark / light | TFT theme dark / light |
+| rotate | CW speed, 1 WPM per step | changes the selected menu item (nothing outside the menu) |
+| short press | rotation switches to CW pitch (10 Hz steps); press again or 10 s idle returns to speed | menu: **MARK** (10 Hz steps, space follows) → **SHIFT** (170/200/425/450/850) → **BAUD** (45.45/50/75) → **REV** → off; 10 s idle leaves it |
+| release after 1–3 s | on pitch: reset to 700 Hz; otherwise TFT theme | on a menu item: reset it (2125 Hz / 170 Hz / 45.45 / REV off); otherwise TFT theme |
+| hold 3 s | rotation sets the audio level to the PC (2 % steps); 1–3 s press resets to 50 %; short press or 10 s idle returns | same |
 
+The edited item is highlighted on the TFT and its value shown on the right
+of the tuning row (e.g. `MARK 2125 Hz`). Mark/Space are also the TCI AFSK
+TX tones.
 Changes show on the TFT at once and are saved 0.4 s after the knob rests.
 
 Audio levels: the level **from the TRX to the PC sound card** is set by an
