@@ -278,9 +278,11 @@
     </div>
     <div class="card">
       <h2>Encoder (virtual knob)</h2>
-      <p class="hint">Same as the front-panel encoder; the result shows on the TFT. CW: turn = speed, press = pitch.
-        RTTY: press = menu MARK → SHIFT → BAUD → REV. Press 1–3 s = reset the edited item to default (otherwise TFT theme).
-        Hold 3 s = audio level to the PC.</p>
+      <p class="hint">Same as the front-panel encoder; the result shows on the TFT.
+        CW: turn = speed; Press = edit pitch, turn, Press = confirm and save.
+        RTTY: Press = menu, turn = choose MARK / SHIFT / BAUD / REV / EXIT, Press = edit, turn, Press = confirm and save.
+        Press 1–3 s while editing = default value (confirm with Press); otherwise TFT theme.
+        Hold 3 s = audio level to the PC. 10 s idle cancels an unconfirmed change.</p>
       <div class="actions" id="encoderButtons">
         <button class="secondary" data-enc="left" title="Turn left (←)">◀ Turn</button>
         <button class="secondary" data-enc="right" title="Turn right (→)">Turn ▶</button>
