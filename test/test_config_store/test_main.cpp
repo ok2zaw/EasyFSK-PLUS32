@@ -131,6 +131,24 @@ void test_idle_valid_update_is_saved_then_applied_everywhere() {
                           static_cast<uint8_t>(persisted.rxMonitorMode));
 }
 
+void test_preview_applies_live_without_writing_flash() {
+  JsonDocument input;
+  input["baudRate"] = 75;
+  JsonDocument errorDoc;
+  TEST_ASSERT_TRUE(ConfigStore::applyPreview(input.as<JsonVariantConst>(), errorsFrom(errorDoc)));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 75.0f, ConfigStore::get().baudRate);
+  TEST_ASSERT_EQUAL_INT(1, mock.fskReconfigureCount);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 75.0f, mock.baudRate);
+  TEST_ASSERT_FALSE(LittleFS.fileExists); // nothing persisted
+
+  mock.status.txActive = true; // previews are refused during TX as well
+  JsonDocument again;
+  again["baudRate"] = 50;
+  JsonDocument errorDoc2;
+  TEST_ASSERT_FALSE(ConfigStore::applyPreview(again.as<JsonVariantConst>(), errorsFrom(errorDoc2)));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 75.0f, ConfigStore::get().baudRate);
+}
+
 void test_active_tx_rejects_update_without_save_or_live_change() {
   mock.status.txActive = true;
   JsonDocument input;
@@ -256,6 +274,7 @@ int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_begin_loads_defaults_when_file_is_missing);
   RUN_TEST(test_idle_valid_update_is_saved_then_applied_everywhere);
+  RUN_TEST(test_preview_applies_live_without_writing_flash);
   RUN_TEST(test_active_tx_rejects_update_without_save_or_live_change);
   RUN_TEST(test_invalid_update_is_rejected_before_tx_or_storage_checks);
   RUN_TEST(test_storage_failure_does_not_change_or_apply_live_config);

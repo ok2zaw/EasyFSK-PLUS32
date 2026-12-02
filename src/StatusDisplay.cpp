@@ -479,7 +479,7 @@ void drawHeader(uint32_t now) {
   const bool encRecent = s_encFresh && now - s_encChangedMs < 3000;
   const bool editPitch = s_scene.cw && s_encTarget == 2;
   const bool editSpeed = (s_scene.cw && s_encTarget == 1 && encRecent) ||
-                         (!s_scene.cw && s_encTarget >= 5); // SHIFT / BAUD / REV
+                         (!s_scene.cw && s_encTarget >= 5 && s_encTarget <= 7); // SHIFT/BAUD/REV
   const bool editTones = !s_scene.cw && s_encTarget == 4;   // MARK
   if (s_scene.cw) {
     const int pitch = encRecent && s_encPitch ? s_encPitch : static_cast<int>(s_scene.mark);
@@ -564,8 +564,9 @@ void drawHeader(uint32_t now) {
   strlcpy(edit, s_encLabel, sizeof(edit));
   portEXIT_CRITICAL(&s_encMux);
   if (edit[0] != '\0') {
+    // "> ITEM" = menu list (plain), otherwise a value being edited (accent).
     snprintf(label, sizeof(label), "%15s", edit);
-    text(314 - 15 * 6, 44, kTheme.accent, label);
+    text(314 - 15 * 6, 44, edit[0] == '>' ? kTheme.text : kTheme.accent, label);
   } else {
     snprintf(label, sizeof(label), "%15s", s_haveAudio ? s_net : "NO AUDIO");
     text(314 - 15 * 6, 44, s_haveAudio ? kTheme.muted : C_WARN, label);

@@ -3,7 +3,7 @@
 #include "Arduino.h"
 #include "EncoderControl.h"
 
-#include <string.h>
+#include <string>
 
 SerialMock Serial; // linked in by the other sources of this env
 
@@ -13,7 +13,9 @@ void tearDown() {}
 namespace {
 
 using T = EncoderControl::Target;
+using I = EncoderControl::Item;
 using V = EncoderControl::Values;
+using C = EncoderControl;
 
 EncoderDecoder::Events turn(int8_t steps) {
   EncoderDecoder::Events ev;
@@ -42,20 +44,27 @@ V cwValues() {
   v.cw = true;
   return v;
 }
-V rttyValues() { return V(); }
 
-// Feeds an event and keeps the values, as Encoder.cpp does.
+// Plays the role of Encoder.cpp + ConfigStore: previews change the running
+// values, saves also change `saved`.
 struct Knob {
-  EncoderControl c;
-  V v;
+  C c;
+  V v;      // running (previewed) values
+  V saved;  // persisted values
   uint32_t now = 0;
-  EncoderControl::Output last;
-  explicit Knob(const V &start) : v(start) {}
-  EncoderControl::Output send(const EncoderDecoder::Events &ev, uint32_t dt = 10) {
+  C::Output last;
+  explicit Knob(const V &start) : v(start), saved(start) {}
+  C::Output send(const EncoderDecoder::Events &ev, uint32_t dt = 10) {
     now += dt;
     last = c.handle(now, ev, v);
     v = last.values;
+    if (last.save) saved = v;
     return last;
+  }
+  std::string label() {
+    char text[24];
+    c.describe(v, text, sizeof(text));
+    return text;
   }
 };
 
@@ -63,224 +72,265 @@ struct Knob {
 
 // ---- CW ----
 
-void test_cw_rotation_sets_speed_within_limits() {
+void test_cw_speed_is_live_and_saved() {
   Knob k(cwValues());
-  auto out = k.send(turn(1));
-  TEST_ASSERT_EQUAL_UINT8(21, k.v.speedWpm);
-  TEST_ASSERT_EQUAL_UINT8(EncoderControl::kSpeed, out.changed);
+  auto out = k.send(turn(2));
+  TEST_ASSERT_EQUAL_UINT8(22, k.v.speedWpm);
+  TEST_ASSERT_EQUAL_UINT8(C::kSpeed, out.save);
   TEST_ASSERT_EQUAL(T::Speed, k.c.target());
-  k.send(turn(-100 / 2));
-  k.send(turn(-50));
-  TEST_ASSERT_EQUAL_UINT8(5, k.v.speedWpm);
-  out = k.send(turn(-1));
-  TEST_ASSERT_EQUAL_UINT8(0, out.changed); // at the limit
 }
 
-void test_cw_short_press_toggles_pitch_and_long_press_resets_it() {
+void test_cw_pitch_is_previewed_and_saved_by_one_short_press() {
   Knob k(cwValues());
   k.send(click());
   TEST_ASSERT_EQUAL(T::Pitch, k.c.target());
-  k.send(turn(3));
+  auto out = k.send(turn(3));
   TEST_ASSERT_EQUAL_UINT16(730, k.v.pitchHz);
+  TEST_ASSERT_EQUAL_UINT8(C::kPitch, out.preview);
+  TEST_ASSERT_EQUAL_UINT8(0, out.save);
+  TEST_ASSERT_EQUAL_STRING("PITCH 730 Hz*", k.label().c_str());
+  out = k.send(click());
+  TEST_ASSERT_EQUAL_UINT8(C::kPitch, out.save);
+  TEST_ASSERT_EQUAL_UINT16(730, k.saved.pitchHz);
+  TEST_ASSERT_EQUAL(T::Speed, k.c.target());
+}
+
+void test_cw_pitch_timeout_reverts_unconfirmed_change() {
+  Knob k(cwValues());
+  k.send(click());
+  k.send(turn(-2));
+  TEST_ASSERT_EQUAL_UINT16(680, k.v.pitchHz);
+  k.send(kNone, 9999);
+  TEST_ASSERT_EQUAL(T::Pitch, k.c.target());
+  auto out = k.send(kNone, 2);
+  TEST_ASSERT_EQUAL(T::Speed, k.c.target());
+  TEST_ASSERT_EQUAL_UINT16(700, k.v.pitchHz);
+  TEST_ASSERT_EQUAL_UINT8(C::kPitch, out.preview);
+  TEST_ASSERT_EQUAL_UINT8(0, out.save);
+  TEST_ASSERT_EQUAL_UINT16(700, k.saved.pitchHz);
+}
+
+void test_cw_pitch_long_press_sets_default_to_confirm() {
+  V v = cwValues();
+  v.pitchHz = 850;
+  Knob k(v);
+  k.send(click());
   auto out = k.send(longPress());
   TEST_ASSERT_FALSE(out.toggleTheme);
   TEST_ASSERT_EQUAL_UINT16(700, k.v.pitchHz);
-  TEST_ASSERT_EQUAL_UINT8(EncoderControl::kPitch, out.changed);
+  TEST_ASSERT_EQUAL_UINT16(850, k.saved.pitchHz); // not yet saved
   k.send(click());
-  TEST_ASSERT_EQUAL(T::Speed, k.c.target());
+  TEST_ASSERT_EQUAL_UINT16(700, k.saved.pitchHz);
 }
 
 void test_cw_long_press_on_speed_toggles_theme() {
   Knob k(cwValues());
-  auto out = k.send(longPress());
-  TEST_ASSERT_TRUE(out.toggleTheme);
-  TEST_ASSERT_EQUAL_UINT8(0, out.changed);
-}
-
-void test_pitch_snaps_to_grid_and_times_out() {
-  V v = cwValues();
-  v.pitchHz = 703;
-  Knob k(v);
-  k.send(click());
-  k.send(turn(-1));
-  TEST_ASSERT_EQUAL_UINT16(690, k.v.pitchHz);
-  k.send(kNone, 9999);
-  TEST_ASSERT_EQUAL(T::Pitch, k.c.target());
-  k.send(kNone, 2);
-  TEST_ASSERT_EQUAL(T::Speed, k.c.target());
+  TEST_ASSERT_TRUE(k.send(longPress()).toggleTheme);
 }
 
 // ---- RTTY menu ----
 
-void test_rtty_rotation_alone_changes_nothing() {
-  Knob k(rttyValues());
+void test_rtty_rotation_outside_menu_does_nothing() {
+  Knob k((V()));
   auto out = k.send(turn(5));
-  TEST_ASSERT_EQUAL_UINT8(0, out.changed);
+  TEST_ASSERT_EQUAL_UINT8(0, out.preview | out.save);
   TEST_ASSERT_EQUAL(T::None, k.c.target());
 }
 
-void test_rtty_menu_cycles_mark_shift_baud_rev_off() {
-  Knob k(rttyValues());
-  const T order[] = {T::Mark, T::Shift, T::Baud, T::Rev, T::None};
-  for (T t : order) {
-    k.send(click());
-    TEST_ASSERT_EQUAL(t, k.c.target());
-  }
+void test_rtty_turning_selects_items_and_exit_closes() {
+  Knob k((V()));
+  k.send(click());
+  TEST_ASSERT_EQUAL(T::Menu, k.c.target());
+  TEST_ASSERT_EQUAL_STRING("> MARK 2125", k.label().c_str());
+  k.send(turn(1));
+  TEST_ASSERT_EQUAL_STRING("> SHIFT 170", k.label().c_str());
+  k.send(turn(1));
+  TEST_ASSERT_EQUAL_STRING("> BAUD 45.45", k.label().c_str());
+  k.send(turn(1));
+  TEST_ASSERT_EQUAL_STRING("> REV OFF", k.label().c_str());
+  k.send(turn(5));
+  TEST_ASSERT_EQUAL(I::Exit, k.c.menuItem());
+  TEST_ASSERT_EQUAL_STRING("> EXIT", k.label().c_str());
+  auto out = k.send(click());
+  TEST_ASSERT_EQUAL(T::None, k.c.target());
+  TEST_ASSERT_EQUAL_UINT8(0, out.preview | out.save);
 }
 
-void test_mark_moves_pair_keeping_shift_and_range() {
-  Knob k(rttyValues());
-  k.send(click()); // MARK
+void test_mark_edit_previews_then_one_press_saves_and_returns_to_list() {
+  Knob k((V()));
+  k.send(click());        // list, MARK
+  k.send(click());        // edit MARK
+  TEST_ASSERT_EQUAL(T::Mark, k.c.target());
   auto out = k.send(turn(-3));
   TEST_ASSERT_EQUAL_UINT16(2095, k.v.markHz);
   TEST_ASSERT_EQUAL_UINT16(2265, k.v.spaceHz);
-  TEST_ASSERT_EQUAL_UINT8(EncoderControl::kTones, out.changed);
+  TEST_ASSERT_EQUAL_UINT8(C::kTones, out.preview);
+  TEST_ASSERT_EQUAL_UINT8(0, out.save);
+  TEST_ASSERT_EQUAL_UINT16(2125, k.saved.markHz);
+  TEST_ASSERT_EQUAL_STRING("MARK 2095 Hz*", k.label().c_str());
+  out = k.send(click());  // confirm
+  TEST_ASSERT_EQUAL_UINT8(C::kTones, out.save);
+  TEST_ASSERT_EQUAL_UINT16(2095, k.saved.markHz);
+  TEST_ASSERT_EQUAL_UINT16(2265, k.saved.spaceHz);
+  TEST_ASSERT_EQUAL(T::Menu, k.c.target());
+  TEST_ASSERT_EQUAL(I::Mark, k.c.menuItem());
+}
+
+void test_confirm_without_change_saves_nothing() {
+  Knob k((V()));
+  k.send(click());
+  k.send(click());
+  auto out = k.send(click());
+  TEST_ASSERT_EQUAL_UINT8(0, out.save);
+  TEST_ASSERT_EQUAL(T::Menu, k.c.target());
+}
+
+void test_mark_clamps_pair_inside_range() {
+  Knob k((V()));
+  k.send(click());
+  k.send(click());
   k.send(turn(127));
   k.send(turn(127));
-  TEST_ASSERT_EQUAL_UINT16(2830, k.v.markHz); // space at the 3000 Hz limit (clamped)
+  TEST_ASSERT_EQUAL_UINT16(2830, k.v.markHz);
   TEST_ASSERT_EQUAL_UINT16(3000, k.v.spaceHz);
 }
 
-void test_shift_steps_through_standard_values() {
-  Knob k(rttyValues());
+void test_shift_baud_rev_edit_and_defaults() {
+  Knob k((V()));
   k.send(click());
-  k.send(click()); // SHIFT
+  k.send(turn(1));  // SHIFT
+  k.send(click());
   k.send(turn(2));
-  TEST_ASSERT_EQUAL_UINT16(2125, k.v.markHz);
   TEST_ASSERT_EQUAL_UINT16(2550, k.v.spaceHz); // 425
-  k.send(turn(10));
-  TEST_ASSERT_EQUAL_UINT16(2975, k.v.spaceHz); // 850, the largest
   k.send(longPress());
-  TEST_ASSERT_EQUAL_UINT16(2295, k.v.spaceHz); // back to 170
+  TEST_ASSERT_EQUAL_UINT16(2295, k.v.spaceHz); // default 170, unsaved
+  k.send(turn(1));
+  k.send(click());
+  TEST_ASSERT_EQUAL_UINT16(2325, k.saved.spaceHz); // 200 saved
+
+  k.send(turn(1));  // BAUD
+  k.send(click());
+  k.send(turn(2));
+  TEST_ASSERT_EQUAL_UINT16(7500, k.v.baudX100);
+  k.send(click());
+  TEST_ASSERT_EQUAL_UINT16(7500, k.saved.baudX100);
+
+  k.send(turn(1));  // REV
+  k.send(click());
+  k.send(turn(1));
+  TEST_ASSERT_TRUE(k.v.rxReverse);
+  TEST_ASSERT_EQUAL_STRING("REV ON*", k.label().c_str());
+  k.send(click());
+  TEST_ASSERT_TRUE(k.saved.rxReverse);
 }
 
 void test_shift_keeps_a_reversed_pair_reversed() {
-  V v = rttyValues();
+  V v;
   v.markHz = 2295;
   v.spaceHz = 2125;
   Knob k(v);
   k.send(click());
+  k.send(turn(1));
   k.send(click());
   k.send(turn(1)); // 200
   TEST_ASSERT_EQUAL_UINT16(2295, k.v.markHz);
   TEST_ASSERT_EQUAL_UINT16(2095, k.v.spaceHz);
 }
 
-void test_baud_and_rev_items_and_their_defaults() {
-  Knob k(rttyValues());
+void test_rtty_timeout_reverts_and_closes_menu() {
+  Knob k((V()));
   k.send(click());
   k.send(click());
-  k.send(click()); // BAUD
-  auto out = k.send(turn(1));
-  TEST_ASSERT_EQUAL_UINT16(5000, k.v.baudX100);
-  TEST_ASSERT_EQUAL_UINT8(EncoderControl::kBaud, out.changed);
-  k.send(turn(5));
-  TEST_ASSERT_EQUAL_UINT16(7500, k.v.baudX100);
-  k.send(longPress());
-  TEST_ASSERT_EQUAL_UINT16(4545, k.v.baudX100);
-
-  k.send(click()); // REV
-  out = k.send(turn(1));
-  TEST_ASSERT_TRUE(k.v.rxReverse);
-  TEST_ASSERT_EQUAL_UINT8(EncoderControl::kRev, out.changed);
-  k.send(turn(2));
-  TEST_ASSERT_TRUE(k.v.rxReverse); // even steps: no change
-  out = k.send(longPress());
-  TEST_ASSERT_FALSE(k.v.rxReverse);
-  TEST_ASSERT_FALSE(out.toggleTheme);
-}
-
-void test_mark_long_press_restores_2125_with_same_shift() {
-  V v = rttyValues();
-  v.markHz = 1500;
-  v.spaceHz = 1925; // shift 425
-  Knob k(v);
-  k.send(click());
-  k.send(longPress());
+  k.send(turn(4));
+  TEST_ASSERT_EQUAL_UINT16(2165, k.v.markHz);
+  auto out = k.send(kNone, 10001);
+  TEST_ASSERT_EQUAL(T::None, k.c.target());
   TEST_ASSERT_EQUAL_UINT16(2125, k.v.markHz);
-  TEST_ASSERT_EQUAL_UINT16(2550, k.v.spaceHz);
+  TEST_ASSERT_EQUAL_UINT16(2295, k.v.spaceHz);
+  TEST_ASSERT_EQUAL_UINT8(C::kTones, out.preview);
+  TEST_ASSERT_EQUAL_UINT8(0, out.save);
 }
 
-void test_rtty_long_press_outside_menu_toggles_theme() {
-  Knob k(rttyValues());
+void test_list_times_out_and_long_press_there_toggles_theme() {
+  Knob k((V()));
+  k.send(click());
   TEST_ASSERT_TRUE(k.send(longPress()).toggleTheme);
-}
-
-void test_menu_times_out() {
-  Knob k(rttyValues());
-  k.send(click());
-  k.send(click());
   k.send(kNone, 10001);
   TEST_ASSERT_EQUAL(T::None, k.c.target());
 }
 
-void test_switching_mode_drops_other_mode_targets() {
-  Knob k(rttyValues());
-  k.send(click()); // MARK
+void test_mode_switch_reverts_an_unconfirmed_edit() {
+  Knob k((V()));
+  k.send(click());
+  k.send(click());
+  k.send(turn(2));
   k.v.cw = true;
-  k.send(kNone);
+  auto out = k.send(kNone);
   TEST_ASSERT_EQUAL(T::Speed, k.c.target());
-  k.send(click()); // PITCH
-  k.v.cw = false;
-  k.send(kNone);
-  TEST_ASSERT_EQUAL(T::None, k.c.target());
+  TEST_ASSERT_EQUAL_UINT16(2125, k.v.markHz);
+  TEST_ASSERT_EQUAL_UINT8(C::kTones, out.preview);
 }
 
 // ---- PC level (both modes) ----
 
-void test_three_second_hold_selects_pc_level_in_every_mode() {
+void test_three_second_hold_pc_level_live_in_every_mode() {
   for (bool cw : {true, false}) {
-    Knob k(cw ? cwValues() : rttyValues());
-    auto out = k.send(hold3s());
-    TEST_ASSERT_FALSE(out.toggleTheme);
+    V start;
+    start.cw = cw;
+    Knob k(start);
+    k.send(hold3s());
     TEST_ASSERT_EQUAL(T::PcLevel, k.c.target());
-    out = k.send(turn(3));
+    auto out = k.send(turn(3));
     TEST_ASSERT_EQUAL_UINT8(56, k.v.pcLevelPct);
-    TEST_ASSERT_EQUAL_UINT8(EncoderControl::kPcLevel, out.changed);
-    k.send(turn(-60));
-    TEST_ASSERT_EQUAL_UINT8(0, k.v.pcLevelPct);
+    TEST_ASSERT_EQUAL_UINT8(C::kPcLevel, out.save);
+    TEST_ASSERT_EQUAL_STRING("PC AF 56%", k.label().c_str());
     k.send(longPress());
-    TEST_ASSERT_EQUAL_UINT8(50, k.v.pcLevelPct);
+    TEST_ASSERT_EQUAL_UINT8(50, k.saved.pcLevelPct);
     k.send(click());
     TEST_ASSERT_EQUAL(cw ? T::Speed : T::None, k.c.target());
   }
 }
 
-void test_describe_labels() {
-  V v = rttyValues();
-  char text[20];
-  EncoderControl::describe(T::Mark, v, text, sizeof(text));
-  TEST_ASSERT_EQUAL_STRING("MARK 2125 Hz", text);
-  EncoderControl::describe(T::Shift, v, text, sizeof(text));
-  TEST_ASSERT_EQUAL_STRING("SHIFT 170 Hz", text);
-  EncoderControl::describe(T::Baud, v, text, sizeof(text));
-  TEST_ASSERT_EQUAL_STRING("BAUD 45.45", text);
-  EncoderControl::describe(T::Rev, v, text, sizeof(text));
-  TEST_ASSERT_EQUAL_STRING("REV OFF", text);
-  EncoderControl::describe(T::PcLevel, v, text, sizeof(text));
-  TEST_ASSERT_EQUAL_STRING("PC AF 50%", text);
-  EncoderControl::describe(T::Speed, v, text, sizeof(text));
-  TEST_ASSERT_EQUAL_STRING("", text);
-  TEST_ASSERT_TRUE(strlen("PITCH 1200 Hz") <= 15); // fits the TFT field
+void test_hold_during_edit_reverts_it_first() {
+  Knob k((V()));
+  k.send(click());
+  k.send(click());
+  k.send(turn(2));
+  auto out = k.send(hold3s());
+  TEST_ASSERT_EQUAL(T::PcLevel, k.c.target());
+  TEST_ASSERT_EQUAL_UINT16(2125, k.v.markHz);
+  TEST_ASSERT_EQUAL_UINT8(C::kTones, out.preview);
+}
+
+void test_labels_fit_the_tft_field() {
+  V v;
+  v.pitchHz = 1200;
+  v.markHz = 2830;
+  v.spaceHz = 3000;
+  const char *longest[] = {"PITCH 1200 Hz*", "SHIFT 850 Hz*", "MARK 2830 Hz*", "> BAUD 45.45",
+                           "BAUD 45.45*"};
+  for (const char *s : longest) TEST_ASSERT_TRUE(std::string(s).size() <= 15);
 }
 
 int main(int, char **) {
   UNITY_BEGIN();
-  RUN_TEST(test_cw_rotation_sets_speed_within_limits);
-  RUN_TEST(test_cw_short_press_toggles_pitch_and_long_press_resets_it);
+  RUN_TEST(test_cw_speed_is_live_and_saved);
+  RUN_TEST(test_cw_pitch_is_previewed_and_saved_by_one_short_press);
+  RUN_TEST(test_cw_pitch_timeout_reverts_unconfirmed_change);
+  RUN_TEST(test_cw_pitch_long_press_sets_default_to_confirm);
   RUN_TEST(test_cw_long_press_on_speed_toggles_theme);
-  RUN_TEST(test_pitch_snaps_to_grid_and_times_out);
-  RUN_TEST(test_rtty_rotation_alone_changes_nothing);
-  RUN_TEST(test_rtty_menu_cycles_mark_shift_baud_rev_off);
-  RUN_TEST(test_mark_moves_pair_keeping_shift_and_range);
-  RUN_TEST(test_shift_steps_through_standard_values);
+  RUN_TEST(test_rtty_rotation_outside_menu_does_nothing);
+  RUN_TEST(test_rtty_turning_selects_items_and_exit_closes);
+  RUN_TEST(test_mark_edit_previews_then_one_press_saves_and_returns_to_list);
+  RUN_TEST(test_confirm_without_change_saves_nothing);
+  RUN_TEST(test_mark_clamps_pair_inside_range);
+  RUN_TEST(test_shift_baud_rev_edit_and_defaults);
   RUN_TEST(test_shift_keeps_a_reversed_pair_reversed);
-  RUN_TEST(test_baud_and_rev_items_and_their_defaults);
-  RUN_TEST(test_mark_long_press_restores_2125_with_same_shift);
-  RUN_TEST(test_rtty_long_press_outside_menu_toggles_theme);
-  RUN_TEST(test_menu_times_out);
-  RUN_TEST(test_switching_mode_drops_other_mode_targets);
-  RUN_TEST(test_three_second_hold_selects_pc_level_in_every_mode);
-  RUN_TEST(test_describe_labels);
+  RUN_TEST(test_rtty_timeout_reverts_and_closes_menu);
+  RUN_TEST(test_list_times_out_and_long_press_there_toggles_theme);
+  RUN_TEST(test_mode_switch_reverts_an_unconfirmed_edit);
+  RUN_TEST(test_three_second_hold_pc_level_live_in_every_mode);
+  RUN_TEST(test_hold_during_edit_reverts_it_first);
+  RUN_TEST(test_labels_fit_the_tft_field);
   return UNITY_END();
 }

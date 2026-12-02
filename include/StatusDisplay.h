@@ -50,10 +50,10 @@ void showSplash(const char *callsign, const char *fwVersion, uint16_t pttLeadMs,
 void showStatus(const char *status);
 
 // Encoder feedback (Encoder.cpp): which value the knob adjusts (0 = none,
-// 1 = CW speed, 2 = CW pitch, 3 = PC audio level, 4..7 = RTTY menu MARK /
-// SHIFT / BAUD / REV), the live CW values and a short label of the edited
-// value ("MARK 2125 Hz", max 15 chars, shown on the right of row 44). The
-// config is saved a moment later. Edited values are highlighted.
+// 1 = CW speed, 2 = CW pitch, 3 = PC audio level, 4..7 = editing RTTY
+// MARK / SHIFT / BAUD / REV, 8 = RTTY menu list), the live CW values and a
+// short label (max 15 chars, right of row 44): "> SHIFT 170" in the list,
+// "MARK 2135 Hz*" while editing (* = not saved yet).
 void showEncoder(uint8_t target, uint8_t speedWpm, uint16_t pitchHz, const char *label,
                  bool changed);
 

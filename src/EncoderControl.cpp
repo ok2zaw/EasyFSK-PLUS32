@@ -5,12 +5,14 @@
 
 namespace {
 
+using Target = EncoderControl::Target;
+using Item = EncoderControl::Item;
+
 int32_t clampInt(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 constexpr uint16_t kShifts[] = {170, 200, 425, 450, 850};
 constexpr uint16_t kBauds[] = {4545, 5000, 7500};
 
-// Index of the list entry closest to `value`.
 template <size_t N>
 int nearestIndex(const uint16_t (&list)[N], int value) {
   int best = 0;
@@ -32,7 +34,62 @@ void placeTones(EncoderControl::Values &v, int32_t mark, int32_t shift) {
   v.spaceHz = static_cast<uint16_t>(mark + shift);
 }
 
+Target targetFor(Item item) {
+  switch (item) {
+    case Item::Mark: return Target::Mark;
+    case Item::Shift: return Target::Shift;
+    case Item::Baud: return Target::Baud;
+    case Item::Rev: return Target::Rev;
+    default: return Target::Menu;
+  }
+}
+
+bool isRttyEdit(Target t) { return t >= Target::Mark && t <= Target::Rev; }
+
 } // namespace
+
+uint8_t EncoderControl::maskFor(Target t) {
+  switch (t) {
+    case Target::Pitch: return kPitch;
+    case Target::Mark:
+    case Target::Shift: return kTones;
+    case Target::Baud: return kBaud;
+    case Target::Rev: return kRev;
+    default: return 0;
+  }
+}
+
+void EncoderControl::startEdit(Target t, const Values &v, uint32_t nowMs) {
+  target_ = t;
+  original_ = v;
+  editMask_ = maskFor(t);
+  lastUseMs_ = nowMs;
+}
+
+bool EncoderControl::unsaved(const Values &v) const {
+  if (editMask_ & kPitch) return v.pitchHz != original_.pitchHz;
+  if (editMask_ & kTones) return v.markHz != original_.markHz || v.spaceHz != original_.spaceHz;
+  if (editMask_ & kBaud) return v.baudX100 != original_.baudX100;
+  if (editMask_ & kRev) return v.rxReverse != original_.rxReverse;
+  return false;
+}
+
+void EncoderControl::revert(Output &out) {
+  if (!unsaved(out.values)) {
+    endEdit();
+    return;
+  }
+  Values &v = out.values;
+  if (editMask_ & kPitch) v.pitchHz = original_.pitchHz;
+  if (editMask_ & kTones) {
+    v.markHz = original_.markHz;
+    v.spaceHz = original_.spaceHz;
+  }
+  if (editMask_ & kBaud) v.baudX100 = original_.baudX100;
+  if (editMask_ & kRev) v.rxReverse = original_.rxReverse;
+  out.preview |= editMask_;
+  endEdit();
+}
 
 EncoderControl::Output EncoderControl::handle(uint32_t nowMs, const EncoderDecoder::Events &ev,
                                               const Values &in) {
@@ -40,56 +97,94 @@ EncoderControl::Output EncoderControl::handle(uint32_t nowMs, const EncoderDecod
   out.values = in;
   const Target home = in.cw ? Target::Speed : Target::None;
 
-  // Mode changed under an edit (e.g. RX mode switched from the web):
-  // drop targets of the other mode.
-  const bool cwTarget = target_ == Target::Speed || target_ == Target::Pitch;
-  const bool rttyTarget = target_ >= Target::Mark;
-  if ((in.cw && rttyTarget) || (!in.cw && cwTarget)) target_ = home;
+  // RX mode switched under us (e.g. from the web): drop the other mode's
+  // state, reverting an unconfirmed edit.
+  const bool cwState = target_ == Target::Speed || target_ == Target::Pitch;
+  const bool rttyState = isRttyEdit(target_) || target_ == Target::Menu;
+  if ((in.cw && rttyState) || (!in.cw && cwState)) {
+    revert(out);
+    target_ = home;
+  }
   if (target_ == Target::None && in.cw) target_ = Target::Speed;
 
+  const bool active = ev.steps != 0 || ev.click || ev.longPress || ev.hold;
+  if (active) lastUseMs_ = nowMs;
+
   if (ev.hold) {
+    revert(out);
     target_ = Target::PcLevel;
-    lastUseMs_ = nowMs;
-  } else if (ev.click) {
-    lastUseMs_ = nowMs;
+    return out;
+  }
+
+  if (ev.click) {
     switch (target_) {
-      case Target::PcLevel: target_ = home; break;
-      case Target::Speed: target_ = Target::Pitch; break;
-      case Target::Pitch: target_ = Target::Speed; break;
-      case Target::None: target_ = Target::Mark; break;
-      case Target::Mark: target_ = Target::Shift; break;
-      case Target::Shift: target_ = Target::Baud; break;
-      case Target::Baud: target_ = Target::Rev; break;
-      case Target::Rev: target_ = Target::None; break;
+      case Target::None: // RTTY: open the list
+        target_ = Target::Menu;
+        item_ = Item::Mark;
+        break;
+      case Target::Menu:
+        if (item_ == Item::Exit) {
+          target_ = Target::None;
+        } else {
+          startEdit(targetFor(item_), in, nowMs);
+        }
+        break;
+      case Target::Speed:
+        startEdit(Target::Pitch, in, nowMs);
+        break;
+      case Target::PcLevel:
+        target_ = home;
+        break;
+      default: // editing: confirm
+        if (unsaved(in)) out.save |= editMask_;
+        endEdit();
+        target_ = isRttyEdit(target_) ? Target::Menu : home;
+        break;
     }
-  } else if (ev.longPress) {
-    if (temporary()) {
-      lastUseMs_ = nowMs;
-      resetToDefault(out);
+    return out;
+  }
+
+  if (ev.longPress) {
+    if (editMask_ != 0 || target_ == Target::PcLevel) {
+      setDefault(out);
     } else {
       out.toggleTheme = true;
     }
+    return out;
   }
 
-  if (temporary() && ev.steps == 0 && !ev.click && !ev.hold && !ev.longPress &&
-      nowMs - lastUseMs_ >= kTimeoutMs) {
-    target_ = home;
+  if (!active) {
+    const bool temporary = target_ != Target::None && target_ != Target::Speed;
+    if (temporary && nowMs - lastUseMs_ >= kTimeoutMs) {
+      revert(out); // unconfirmed change is dropped
+      target_ = home;
+    }
+    return out;
   }
-  if (ev.steps != 0) {
-    if (temporary()) lastUseMs_ = nowMs;
-    change(out, ev.steps);
-  }
+
+  if (ev.steps != 0) change(out, ev.steps);
   return out;
 }
 
 void EncoderControl::change(Output &out, int8_t steps) {
   Values &v = out.values;
   switch (target_) {
+    case Target::Menu:
+      item_ = static_cast<Item>(clampInt(static_cast<int>(item_) + steps, 0, kItemCount - 1));
+      break;
     case Target::Speed: {
       const int32_t next = clampInt(v.speedWpm + steps, 5, 99);
       if (next != v.speedWpm) {
         v.speedWpm = static_cast<uint8_t>(next);
-        out.changed |= kSpeed;
+        out.save |= kSpeed;
+      }
+      break;
+    }
+    case Target::PcLevel: {
+      const int32_t next = clampInt(v.pcLevelPct + steps * 2, 0, 100);
+      if (next != v.pcLevelPct) {
+        v.pcLevelPct = static_cast<uint8_t>(next);
+        out.save |= kPcLevel;
       }
       break;
     }
@@ -99,24 +194,16 @@ void EncoderControl::change(Output &out, int8_t steps) {
       const int32_t next = clampInt(base + steps * 10, 300, 1200);
       if (next != v.pitchHz) {
         v.pitchHz = static_cast<uint16_t>(next);
-        out.changed |= kPitch;
-      }
-      break;
-    }
-    case Target::PcLevel: {
-      const int32_t next = clampInt(v.pcLevelPct + steps * 2, 0, 100);
-      if (next != v.pcLevelPct) {
-        v.pcLevelPct = static_cast<uint8_t>(next);
-        out.changed |= kPcLevel;
+        out.preview |= kPitch;
       }
       break;
     }
     case Target::Mark: {
-      const int32_t shift = static_cast<int32_t>(v.spaceHz) - v.markHz;
       // No grid snap: keeps the standard 2125 Hz family (2125, 2135, ...).
-      const uint16_t oldMark = v.markHz, oldSpace = v.spaceHz;
+      const int32_t shift = static_cast<int32_t>(v.spaceHz) - v.markHz;
+      const uint16_t oldMark = v.markHz;
       placeTones(v, v.markHz + steps * 10, shift);
-      if (v.markHz != oldMark || v.spaceHz != oldSpace) out.changed |= kTones;
+      if (v.markHz != oldMark) out.preview |= kTones;
       break;
     }
     case Target::Shift: {
@@ -126,7 +213,7 @@ void EncoderControl::change(Output &out, int8_t steps) {
       const int idx = clampInt(nearestIndex(kShifts, abs(shift)) + steps, 0, n - 1);
       const uint16_t oldMark = v.markHz, oldSpace = v.spaceHz;
       placeTones(v, v.markHz, sign * kShifts[idx]);
-      if (v.markHz != oldMark || v.spaceHz != oldSpace) out.changed |= kTones;
+      if (v.markHz != oldMark || v.spaceHz != oldSpace) out.preview |= kTones;
       break;
     }
     case Target::Baud: {
@@ -134,15 +221,14 @@ void EncoderControl::change(Output &out, int8_t steps) {
       const int idx = clampInt(nearestIndex(kBauds, v.baudX100) + steps, 0, n - 1);
       if (kBauds[idx] != v.baudX100) {
         v.baudX100 = kBauds[idx];
-        out.changed |= kBaud;
+        out.preview |= kBaud;
       }
       break;
     }
     case Target::Rev:
-      // Any odd number of steps flips it.
       if (steps % 2 != 0) {
         v.rxReverse = !v.rxReverse;
-        out.changed |= kRev;
+        out.preview |= kRev;
       }
       break;
     case Target::None:
@@ -150,60 +236,58 @@ void EncoderControl::change(Output &out, int8_t steps) {
   }
 }
 
-void EncoderControl::resetToDefault(Output &out) {
+void EncoderControl::setDefault(Output &out) {
   Values &v = out.values;
   switch (target_) {
-    case Target::Pitch:
-      if (v.pitchHz != kDefaultPitchHz) out.changed |= kPitch;
-      v.pitchHz = kDefaultPitchHz;
-      break;
+    case Target::Pitch: v.pitchHz = kDefaultPitchHz; break;
     case Target::PcLevel:
-      if (v.pcLevelPct != kDefaultPcLevelPct) out.changed |= kPcLevel;
       v.pcLevelPct = kDefaultPcLevelPct;
+      out.save |= kPcLevel; // live value
+      return;
+    case Target::Mark:
+      placeTones(v, kDefaultMarkHz, static_cast<int32_t>(v.spaceHz) - v.markHz);
       break;
-    case Target::Mark: {
-      const int32_t shift = static_cast<int32_t>(v.spaceHz) - v.markHz;
-      const uint16_t oldMark = v.markHz, oldSpace = v.spaceHz;
-      placeTones(v, kDefaultMarkHz, shift);
-      if (v.markHz != oldMark || v.spaceHz != oldSpace) out.changed |= kTones;
+    case Target::Shift:
+      placeTones(v, v.markHz, (v.spaceHz < v.markHz ? -1 : 1) * kDefaultShiftHz);
       break;
-    }
-    case Target::Shift: {
-      const int sign = v.spaceHz < v.markHz ? -1 : 1;
-      const uint16_t oldMark = v.markHz, oldSpace = v.spaceHz;
-      placeTones(v, v.markHz, sign * kDefaultShiftHz);
-      if (v.markHz != oldMark || v.spaceHz != oldSpace) out.changed |= kTones;
-      break;
-    }
-    case Target::Baud:
-      if (v.baudX100 != kDefaultBaudX100) out.changed |= kBaud;
-      v.baudX100 = kDefaultBaudX100;
-      break;
-    case Target::Rev:
-      if (v.rxReverse) out.changed |= kRev;
-      v.rxReverse = false;
-      break;
-    case Target::None:
-    case Target::Speed:
-      break;
+    case Target::Baud: v.baudX100 = kDefaultBaudX100; break;
+    case Target::Rev: v.rxReverse = false; break;
+    default: return;
   }
+  out.preview |= editMask_; // re-applying an unchanged value is harmless
 }
 
-void EncoderControl::describe(Target target, const Values &v, char *out, size_t size) {
+void EncoderControl::describe(const Values &v, char *out, size_t size) const {
   if (size == 0) return;
   out[0] = '\0';
-  switch (target) {
-    case Target::Pitch: snprintf(out, size, "PITCH %u Hz", static_cast<unsigned>(v.pitchHz)); break;
-    case Target::PcLevel: snprintf(out, size, "PC AF %u%%", static_cast<unsigned>(v.pcLevelPct)); break;
-    case Target::Mark: snprintf(out, size, "MARK %u Hz", static_cast<unsigned>(v.markHz)); break;
-    case Target::Shift:
-      snprintf(out, size, "SHIFT %d Hz", abs(static_cast<int>(v.spaceHz) - v.markHz));
+  const char *mark = editMask_ != 0 && unsaved(v) ? "*" : "";
+  const int shift = abs(static_cast<int>(v.spaceHz) - v.markHz);
+  switch (target_) {
+    case Target::Menu:
+      switch (item_) {
+        case Item::Mark: snprintf(out, size, "> MARK %u", static_cast<unsigned>(v.markHz)); break;
+        case Item::Shift: snprintf(out, size, "> SHIFT %d", shift); break;
+        case Item::Baud:
+          snprintf(out, size, "> BAUD %u.%02u", static_cast<unsigned>(v.baudX100 / 100),
+                   static_cast<unsigned>(v.baudX100 % 100));
+          break;
+        case Item::Rev: snprintf(out, size, "> REV %s", v.rxReverse ? "ON" : "OFF"); break;
+        case Item::Exit: snprintf(out, size, "> EXIT"); break;
+      }
       break;
+    case Target::Pitch:
+      snprintf(out, size, "PITCH %u Hz%s", static_cast<unsigned>(v.pitchHz), mark);
+      break;
+    case Target::PcLevel:
+      snprintf(out, size, "PC AF %u%%", static_cast<unsigned>(v.pcLevelPct));
+      break;
+    case Target::Mark: snprintf(out, size, "MARK %u Hz%s", static_cast<unsigned>(v.markHz), mark); break;
+    case Target::Shift: snprintf(out, size, "SHIFT %d Hz%s", shift, mark); break;
     case Target::Baud:
-      snprintf(out, size, "BAUD %u.%02u", static_cast<unsigned>(v.baudX100 / 100),
-               static_cast<unsigned>(v.baudX100 % 100));
+      snprintf(out, size, "BAUD %u.%02u%s", static_cast<unsigned>(v.baudX100 / 100),
+               static_cast<unsigned>(v.baudX100 % 100), mark);
       break;
-    case Target::Rev: snprintf(out, size, "REV %s", v.rxReverse ? "ON" : "OFF"); break;
+    case Target::Rev: snprintf(out, size, "REV %s%s", v.rxReverse ? "ON" : "OFF", mark); break;
     case Target::None:
     case Target::Speed:
       break;

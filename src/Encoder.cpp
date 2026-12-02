@@ -33,6 +33,7 @@ constexpr uint32_t kSaveDelayMs = 400;  // save once the knob rests
 constexpr uint32_t kConfigPollMs = 50;  // re-read the config (web changes)
 
 using Values = EncoderControl::Values;
+constexpr uint8_t kLiveFields = EncoderControl::kSpeed | EncoderControl::kPcLevel;
 
 Values fromConfig(const Config &cfg) {
   Values v;
@@ -63,21 +64,28 @@ Values merge(const Values &stored, const Values &pending, uint8_t dirty) {
   return v;
 }
 
-void save(const Values &v, uint8_t dirty) {
-  JsonDocument doc;
-  if (dirty & EncoderControl::kSpeed) doc["cwSpeedWpm"] = v.speedWpm;
-  if (dirty & EncoderControl::kPitch) doc["cwPitchHz"] = v.pitchHz;
-  if (dirty & EncoderControl::kPcLevel) doc["pcAudioPct"] = v.pcLevelPct;
-  if (dirty & EncoderControl::kTones) {
+void fieldsToJson(const Values &v, uint8_t mask, JsonDocument &doc) {
+  if (mask & EncoderControl::kSpeed) doc["cwSpeedWpm"] = v.speedWpm;
+  if (mask & EncoderControl::kPitch) doc["cwPitchHz"] = v.pitchHz;
+  if (mask & EncoderControl::kPcLevel) doc["pcAudioPct"] = v.pcLevelPct;
+  if (mask & EncoderControl::kTones) {
     doc["tci"]["markHz"] = v.markHz;
     doc["tci"]["spaceHz"] = v.spaceHz;
   }
-  if (dirty & EncoderControl::kBaud) doc["baudRate"] = v.baudX100 / 100.0f;
-  if (dirty & EncoderControl::kRev) doc["rxReverse"] = v.rxReverse;
+  if (mask & EncoderControl::kBaud) doc["baudRate"] = v.baudX100 / 100.0f;
+  if (mask & EncoderControl::kRev) doc["rxReverse"] = v.rxReverse;
+}
+
+// persist = false: live preview while editing (no flash write).
+bool apply(const Values &v, uint8_t mask, bool persist) {
+  JsonDocument doc;
+  fieldsToJson(v, mask, doc);
   JsonDocument errDoc;
-  if (!ConfigStore::applyAndSave(doc.as<JsonVariantConst>(), errDoc.to<JsonObject>())) {
-    Serial.println(F("Encoder: setting not saved"));
-  }
+  const bool ok = persist
+                      ? ConfigStore::applyAndSave(doc.as<JsonVariantConst>(), errDoc.to<JsonObject>())
+                      : ConfigStore::applyPreview(doc.as<JsonVariantConst>(), errDoc.to<JsonObject>());
+  if (!ok) Serial.printf("Encoder: setting not %s\n", persist ? "saved" : "applied");
+  return ok;
 }
 
 void encoderTask(void *) {
@@ -129,19 +137,31 @@ void encoderTask(void *) {
 
       const Values current = merge(stored, pending, dirty);
       const auto out = control.handle(millis(), ev, current);
-      if (out.changed) {
-        // `current` already holds the earlier unsaved edits.
-        pending = merge(current, out.values, out.changed);
-        dirty |= out.changed;
+      // Edited values: preview at once, saved by the confirming press.
+      if (out.preview) {
+        apply(out.values, out.preview, false);
+        stored = merge(stored, out.values, out.preview);
+      }
+      const uint8_t confirmed = out.save & ~kLiveFields;
+      if (confirmed) {
+        apply(out.values, confirmed, true);
+        stored = merge(stored, out.values, confirmed);
+      }
+      // Live values (CW speed, PC level): saved once the knob rests.
+      const uint8_t live = out.save & kLiveFields;
+      if (live) {
+        pending = merge(current, out.values, live);
+        dirty |= live;
         lastChangeMs = now;
       }
       char label[24];
-      EncoderControl::describe(control.target(), out.values, label, sizeof(label));
-      if (out.changed || control.target() != shownTarget || strcmp(label, shownLabel) != 0) {
+      control.describe(out.values, label, sizeof(label));
+      const bool changed = (out.preview | out.save) != 0;
+      if (changed || control.target() != shownTarget || strcmp(label, shownLabel) != 0) {
         shownTarget = control.target();
         strlcpy(shownLabel, label, sizeof(shownLabel));
         StatusDisplay::showEncoder(static_cast<uint8_t>(shownTarget), out.values.speedWpm,
-                                   out.values.pitchHz, label, out.changed != 0);
+                                   out.values.pitchHz, label, changed);
       }
       if (out.toggleTheme) s_toggleWanted = true;
     }
@@ -150,7 +170,7 @@ void encoderTask(void *) {
     // The digipot and decoders follow the saved config, so a change takes
     // effect 0.4 s after the knob rests; the TFT shows it at once.
     if (dirty && now - lastChangeMs >= kSaveDelayMs) {
-      save(pending, dirty);
+      apply(pending, dirty, true);
       stored = merge(stored, pending, dirty);
       dirty = 0;
     }

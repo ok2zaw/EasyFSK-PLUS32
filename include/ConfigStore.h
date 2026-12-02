@@ -31,4 +31,10 @@ Config get();
 // an active-TX refusal and errors["storage"] reports a persistence failure.
 bool applyAndSave(JsonVariantConst in, JsonObject errors);
 
+// Same validation and live apply, but nothing is written to flash: used by
+// the encoder menu while a value is being edited (confirmed with
+// applyAndSave, or reverted by another preview with the old value). A
+// later applyAndSave of any field also persists a pending preview.
+bool applyPreview(JsonVariantConst in, JsonObject errors);
+
 } // namespace ConfigStore

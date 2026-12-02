@@ -27,7 +27,9 @@ Config get() {
   return copy;
 }
 
-bool applyAndSave(JsonVariantConst in, JsonObject errors) {
+namespace {
+
+bool apply(JsonVariantConst in, JsonObject errors, bool persist) {
   xSemaphoreTake(s_mutex, portMAX_DELAY);
 
   Config candidate = s_cfg;
@@ -41,7 +43,8 @@ bool applyAndSave(JsonVariantConst in, JsonObject errors) {
     // Same discipline as the AVR original's I2C-off-critical-path rule,
     // extended to flash: a LittleFS write briefly disables interrupts on
     // both ESP32 cores, long enough to matter at 75 baud. Refuse rather
-    // than risk glitching an in-progress transmission.
+    // than risk glitching an in-progress transmission. Previews are
+    // refused too: tones/baud must not change under a running TX.
     errors["_"] = "a transmission is currently active; try again once it ends";
     xSemaphoreGive(s_mutex);
     return false;
@@ -50,7 +53,7 @@ bool applyAndSave(JsonVariantConst in, JsonObject errors) {
   // Persist first so a flash/open/write failure cannot leave the running
   // configuration changed while the reboot-persistent configuration remains
   // old. All live apply functions below are void and cannot fail.
-  if (!configSave(candidate)) {
+  if (persist && !configSave(candidate)) {
     errors["storage"] = "failed to persist configuration";
     xSemaphoreGive(s_mutex);
     return false;
@@ -69,5 +72,11 @@ bool applyAndSave(JsonVariantConst in, JsonObject errors) {
   xSemaphoreGive(s_mutex);
   return true;
 }
+
+} // namespace
+
+bool applyAndSave(JsonVariantConst in, JsonObject errors) { return apply(in, errors, true); }
+
+bool applyPreview(JsonVariantConst in, JsonObject errors) { return apply(in, errors, false); }
 
 } // namespace ConfigStore

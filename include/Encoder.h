@@ -7,11 +7,10 @@
 // polled every 1 ms (docs/tft-integration-plan.md section 5) by a
 // low-priority task on core 0 (EncoderDecoder does the decoding).
 //
-// Actions by mode (EncoderControl.h): in CW the knob sets the CW speed, a
-// short press switches it to the CW pitch; in every mode holding 3 s
-// switches it to the PC audio level (MCP4017) and releasing after 1-3 s
-// toggles the TFT theme. Changes show on the TFT at once and are saved
-// to the config 0.4 s after the knob rests.
+// Actions by mode: see EncoderControl.h. CW speed and the PC level are
+// live (saved 0.4 s after the knob rests); pitch and the RTTY menu items
+// are previewed while turning and saved by one short press (10 s idle
+// reverts them).
 //
 // Without the MCP (TFT legacy wiring, or the MCP did not answer) only the
 // virtual knob works: inject() feeds the same events from the web UI

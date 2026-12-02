@@ -9,20 +9,24 @@
 // What the encoder does, by the running mode (agreed with the user
 // 2026-12-02). Plain C++, host-tested; Encoder.cpp applies the outputs.
 //
-//   CW    rotate        CW speed, 1 WPM per step (5..99)
-//         short press   rotation -> CW pitch (10 Hz steps, 300..1200);
-//                       press again or 10 s idle returns to speed
-//   RTTY  short press   menu: MARK -> SHIFT -> BAUD -> REV -> (off);
-//                       10 s idle leaves the menu
-//         rotate        MARK: 10 Hz steps, space follows (shift kept)
-//                       SHIFT: 170/200/425/450/850 Hz
-//                       BAUD: 45.45/50/75
-//                       REV: on/off
-//   both  hold 3 s      rotation -> audio level to the PC (2 % steps);
-//                       short press or 10 s idle returns
-//         release after 1..3 s
-//                       on an edited item (pitch, menu item, PC level):
-//                       reset it to its default; otherwise TFT theme
+// Live values (applied and saved as you turn, no confirmation):
+//   CW speed (turning in CW), PC audio level (after a 3 s hold).
+//
+// Edited values (applied at once as a preview, saved only on a short
+// press; 10 s without touching the knob reverts them):
+//   CW    short press  -> edit PITCH (10 Hz steps)
+//         short press  -> confirm + save, back to speed
+//   RTTY  short press  -> menu; turning selects MARK / SHIFT / BAUD /
+//                         REV / EXIT
+//         short press  -> edit the selected item; turning changes it
+//                         (MARK 10 Hz with space following, SHIFT
+//                         170/200/425/450/850, BAUD 45.45/50/75, REV)
+//         short press  -> confirm + save, back to the item list
+//         short press on EXIT, or 10 s idle -> leave the menu
+//   both  release after 1..3 s: while editing, set the default value
+//         (still to be confirmed); otherwise toggle the TFT theme
+//         hold 3 s: PC audio level (live); a short press or 10 s idle
+//         returns; 1..3 s press there resets it to 50 %
 // ---------------------------------------------------------------------------
 
 class EncoderControl {
@@ -31,13 +35,18 @@ class EncoderControl {
   enum class Target : uint8_t {
     None = 0,
     Speed = 1,
-    Pitch = 2,
+    Pitch = 2,   // editing
     PcLevel = 3,
-    Mark = 4,
+    Mark = 4,    // editing (RTTY)
     Shift = 5,
     Baud = 6,
     Rev = 7,
+    Menu = 8,    // RTTY item list
   };
+
+  // Items of the RTTY menu list, in order.
+  enum class Item : uint8_t { Mark, Shift, Baud, Rev, Exit };
+  static constexpr uint8_t kItemCount = 5;
 
   struct Values {
     bool cw = false;
@@ -50,17 +59,17 @@ class EncoderControl {
     bool rxReverse = false;
   };
 
-  // Bits of Output::changed: which config fields to save.
+  // Field bits for Output masks.
   static constexpr uint8_t kSpeed = 1, kPitch = 2, kPcLevel = 4, kTones = 8, kBaud = 16,
                            kRev = 32;
 
   struct Output {
     Values values;        // the new values (unchanged ones copied)
-    uint8_t changed = 0;  // kSpeed | kPitch | ...
+    uint8_t preview = 0;  // apply these fields now, without saving
+    uint8_t save = 0;     // apply and save these fields
     bool toggleTheme = false;
   };
 
-  // Defaults restored by the 1..3 s press.
   static constexpr uint16_t kDefaultMarkHz = 2125;
   static constexpr uint16_t kDefaultShiftHz = 170;
   static constexpr uint16_t kDefaultBaudX100 = 4545;
@@ -73,16 +82,27 @@ class EncoderControl {
   Output handle(uint32_t nowMs, const EncoderDecoder::Events &ev, const Values &in);
 
   Target target() const { return target_; }
+  Item menuItem() const { return item_; }
+  bool editing() const { return editMask_ != 0; }
+  // True while an edited value differs from the saved one.
+  bool unsaved(const Values &v) const;
 
-  // Short text of the edited value for the TFT (e.g. "MARK 2125 Hz");
+  // TFT text for the current state (max 15 chars), e.g. "> SHIFT 170 Hz"
+  // in the list, "MARK 2135 Hz*" while editing (* = not saved yet);
   // empty for None/Speed.
-  static void describe(Target target, const Values &v, char *out, size_t size);
+  void describe(const Values &v, char *out, size_t size) const;
 
  private:
-  bool temporary() const { return target_ != Target::None && target_ != Target::Speed; }
+  static uint8_t maskFor(Target t);
+  void startEdit(Target t, const Values &v, uint32_t nowMs);
+  void endEdit() { editMask_ = 0; }
   void change(Output &out, int8_t steps);
-  void resetToDefault(Output &out);
+  void setDefault(Output &out);
+  void revert(Output &out);
 
   Target target_ = Target::None;
+  Item item_ = Item::Mark;
   uint32_t lastUseMs_ = 0;
+  Values original_;      // saved values when the edit started
+  uint8_t editMask_ = 0; // field of the item being edited
 };
