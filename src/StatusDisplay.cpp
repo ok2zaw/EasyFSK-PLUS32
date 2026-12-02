@@ -107,7 +107,9 @@ uint16_t s_raw[kSamples];
 float s_real[kSamples];
 float s_imag[kSamples];
 float s_window[kSamples];
-float s_db[kBins];
+float s_db[kBins];    // latest FFT (waterfall, web)
+float s_trace[kBins]; // smoothed copy drawn as the spectrum line
+bool s_traceInit = false;
 uint8_t s_water[kWaterHeight][kBins];
 uint16_t s_palette[256];
 uint16_t s_spectrumFill[kPlotHeight];
@@ -228,6 +230,29 @@ void fft() {
   }
 }
 
+// Spectrum line smoothing (the waterfall keeps the raw frames so CW
+// elements stay sharp):
+//   - frequency: [1 2 1]/4 across neighbouring bins, in dB,
+//   - time: fast attack, slower release (peak-meter style), so a tone
+//     appears at once but noise no longer flickers.
+constexpr float kTraceAttack = 0.6f;
+constexpr float kTraceRelease = 0.2f;
+
+void smoothTrace() {
+  for (int16_t x = 0; x < kBins; ++x) {
+    const float left = s_db[x > 0 ? x - 1 : x];
+    const float right = s_db[x + 1 < kBins ? x + 1 : x];
+    const float target = 0.25f * left + 0.5f * s_db[x] + 0.25f * right;
+    if (!s_traceInit) {
+      s_trace[x] = target;
+    } else {
+      const float k = target > s_trace[x] ? kTraceAttack : kTraceRelease;
+      s_trace[x] += (target - s_trace[x]) * k;
+    }
+  }
+  s_traceInit = true;
+}
+
 // Returns false when no fresh audio is available (ADC not running).
 bool makeSpectrum() {
   if (!AdcMonitor::copyRecentSamples(s_raw, kSamples)) return false;
@@ -258,6 +283,7 @@ bool makeSpectrum() {
     s_water[s_waterHead][x] = static_cast<uint8_t>((s_db[x] + 60) * 255 / 60);
   }
   s_waterHead = (s_waterHead + 1) % kWaterHeight;
+  smoothTrace();
   return true;
 }
 
@@ -507,10 +533,17 @@ void drawFooter() {
 
 void drawSpectrum() {
   int16_t oldLeft = s_previousY[0];
-  int16_t newLeft = static_cast<int16_t>(-s_db[0] * (kPlotHeight - 1) / 60);
+  // Two pixels per bin: even columns take the bin value, odd columns the
+  // midpoint to the next bin, so the line has no steps.
+  auto traceAt = [](int16_t x) {
+    const int16_t b = x / 2;
+    const float db = (x & 1) && b + 1 < kBins ? 0.5f * (s_trace[b] + s_trace[b + 1]) : s_trace[b];
+    return static_cast<int16_t>(-db * (kPlotHeight - 1) / 60 + 0.5f);
+  };
+  int16_t newLeft = traceAt(0);
   s_tft.startWrite();
   for (int16_t x = 0; x < kWidth; ++x) {
-    const int16_t newY = static_cast<int16_t>(-s_db[x / 2] * (kPlotHeight - 1) / 60);
+    const int16_t newY = traceAt(x);
     const int16_t oldY = s_previousY[x];
     const int16_t traceTop = newY < newLeft ? newY : newLeft;
     const int16_t traceBottom = newY > newLeft ? newY : newLeft;
@@ -664,6 +697,7 @@ void pollConfig() {
   if (scene.cw != s_scene.cw || scene.mark != s_scene.mark || scene.space != s_scene.space) {
     s_scene = scene;
     memset(s_water, 0, sizeof(s_water));
+    s_traceInit = false; // new frequency range: do not blend old bins
     s_layoutDirty = true;
   }
 }

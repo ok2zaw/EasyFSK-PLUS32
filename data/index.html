@@ -1020,6 +1020,26 @@
     }
   }
 
+  // Spectrum line smoothing, as on the TFT: [1 2 1]/4 across bins, then fast
+  // attack / slow release over time. The waterfall keeps the raw bins.
+  function smoothBins(canvas, frame) {
+    var raw = frame.bins;
+    var n = raw.length;
+    var key = frame.lowHz + ':' + frame.highHz + ':' + n;
+    var state = canvas._smooth;
+    if (!state || state.key !== key) {
+      state = canvas._smooth = { key: key, bins: null };
+    }
+    var out = state.bins || new Array(n);
+    for (var i = 0; i < n; i++) {
+      var target = .25 * raw[Math.max(0, i - 1)] + .5 * raw[i] + .25 * raw[Math.min(n - 1, i + 1)];
+      if (!state.bins) out[i] = target;
+      else out[i] += (target - out[i]) * (target > out[i] ? .6 : .2);
+    }
+    state.bins = out;
+    return out;
+  }
+
   function drawSpectrum(canvas, frame) {
     sizeMonitorCanvas(canvas);
     var ctx = canvas.getContext('2d');
@@ -1046,19 +1066,25 @@
       if (hz % (step * 2) === 0) ctx.fillText(String(hz), gx + 3, h - 4);
     }
 
-    var bins = frame.bins;
+    var bins = smoothBins(canvas, frame);
     var n = bins.length;
     var grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, 'rgba(230, 230, 0, .85)');
     grad.addColorStop(.5, 'rgba(0, 205, 55, .55)');
     grad.addColorStop(1, 'rgba(0, 70, 220, .25)');
+    // Smooth curve through the bin centres (quadratic segments between
+    // midpoints), instead of a staircase.
+    var px = function (b) { return (b + .5) / n * w; };
+    var py = function (b) { return h - bins[b] / 255 * h; };
     ctx.beginPath();
     ctx.moveTo(0, h);
-    for (var b = 0; b < n; b++) {
-      var y = h - bins[b] / 255 * h;
-      ctx.lineTo(b / n * w, y);
-      ctx.lineTo((b + 1) / n * w, y);
+    ctx.lineTo(0, py(0));
+    ctx.lineTo(px(0), py(0));
+    for (var b = 1; b < n; b++) {
+      ctx.quadraticCurveTo(px(b - 1), py(b - 1), (px(b - 1) + px(b)) / 2, (py(b - 1) + py(b)) / 2);
     }
+    ctx.lineTo(px(n - 1), py(n - 1));
+    ctx.lineTo(w, py(n - 1));
     ctx.lineTo(w, h);
     ctx.closePath();
     ctx.fillStyle = grad;
