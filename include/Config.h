@@ -96,6 +96,10 @@ struct Config {
   bool rxReverse = false;
   // CW receive pitch: decoder tone, TFT/web tuning guide.
   uint16_t cwPitchHz = 700;
+  // TFT colour theme: false = dark (default, night use), true = light
+  // (daylight). JSON "tftTheme": "dark" | "light". Switched from the web
+  // or by a long press of the encoder button.
+  bool tftLight = false;
   // Power-on/default CW speed: loaded into the CW engine at boot and
   // whenever this stored value itself changes. The Winkey host's speed
   // command (0x02) changes only the RUNNING speed and is never written back

@@ -120,6 +120,21 @@ Flash both the firmware and the filesystem image — the web UI lives in
 `data/index.html` and is served from LittleFS, not compiled into the
 firmware image.
 
+After the first USB flash, updates also work over the network (web UI,
+**Backup / Update** tab, or the CLI):
+
+```sh
+curl -F "file=@.pio/build/impero32/firmware.bin" http://<device-ip>/api/update/firmware
+curl -F "file=@data/index.html" http://<device-ip>/api/update/web
+```
+
+The firmware goes to the spare OTA slot (`partitions.csv`, app0/app1) and
+the device switches to it only after the whole image verified, then
+restarts (about 10 s in total). A web-file upload replaces only that file,
+so `/config.json` is kept; `uploadfs` rewrites the whole LittleFS partition
+and resets the configuration to defaults. Both are refused while
+transmitting. `/api/system` reports the running slot (`appSlot`).
+
 The build environment is pinned in `platformio.ini`: PlatformIO Espressif32
 7.1.3 with Arduino-ESP32 2.0.17 and exact library versions. The 0.2.0-dev
 build uses 1,174,265 bytes of its 1,966,080-byte application slot (59.7%). Hardware testing is still required.
@@ -149,7 +164,10 @@ Radio timing, polarity, UART2 mode, and CW speed changes are applied live while
 idle. Network hostname/DHCP/static-address changes are persisted immediately
 but take effect after the next restart or power cycle.
 
-The web UI also has a **Backup / Restore** tab to download/upload
+The TFT colour theme (`tftTheme`: `dark` or `light`) is applied at once
+from the Configuration tab, or toggled by a 1 s press of the encoder button.
+
+The web UI also has a **Backup / Update** tab to download/upload
 `config.json` directly.
 
 ## Web UI
@@ -163,7 +181,8 @@ see the design doc if this needs revisiting for your setup):
 - **Send** — type text and Send / End / Abort, same semantics as the
   serial `[`/`]`/`\` commands. If idle, Send behaves like a self-contained
   `[text]`; if already transmitting, the text is appended to the buffer.
-- **Backup / Restore** — `config.json` download/upload.
+- **Backup / Update** — `config.json` download/upload, firmware update
+  (OTA) and web-file update.
 
 ## UART2: FSK2 or Winkey CW
 

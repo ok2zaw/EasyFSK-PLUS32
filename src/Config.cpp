@@ -1,6 +1,7 @@
 #include "Config.h"
 #include <LittleFS.h>
 #include <cstdio>
+#include <cstring>
 
 static const char *CONFIG_PATH = "/config.json";
 static const char *CONFIG_TEMP_PATH = "/config.tmp";
@@ -104,6 +105,7 @@ void configToJson(const Config &cfg, JsonObject out) {
   out["rxMonitorMode"] = (cfg.rxMonitorMode == RxMonitorMode::Cw) ? "cw" : "rtty";
   out["rxReverse"] = cfg.rxReverse;
   out["cwPitchHz"] = cfg.cwPitchHz;
+  out["tftTheme"] = cfg.tftLight ? "light" : "dark";
   out["cwSpeedWpm"] = cfg.cwSpeedWpm;
 
   JsonObject net = out["network"].to<JsonObject>();
@@ -290,6 +292,17 @@ static bool configMerge(JsonVariantConst in, Config &out, JsonObject errors,
       result.cwPitchHz = static_cast<uint16_t>(v);
     } else {
       errors["cwPitchHz"] = "must be an integer from 300-1200";
+      ok = false;
+    }
+  }
+
+  JsonVariantConst tftTheme = in["tftTheme"];
+  if (!tftTheme.isNull()) {
+    const char *v = tftTheme.is<const char *>() ? tftTheme.as<const char *>() : "";
+    if (strcmp(v, "dark") == 0 || strcmp(v, "light") == 0) {
+      result.tftLight = v[0] == 'l';
+    } else {
+      errors["tftTheme"] = "must be \"dark\" or \"light\"";
       ok = false;
     }
   }

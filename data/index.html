@@ -229,6 +229,7 @@
     .decoder-columns { grid-template-columns: 1fr; }
     .decoder-column + .decoder-column { border-left: 0; border-top: 1px solid var(--border); }
   }
+  progress { width: 100%; height: .6rem; margin-top: .6rem; accent-color: var(--accent, #2563eb); }
 </style>
 </head>
 <body>
@@ -246,7 +247,7 @@
   <button id="nav-rtty" data-tab="rtty">RTTY Monitor</button>
   <button id="nav-cw" data-tab="cw">CW Monitor</button>
   <button data-tab="config">Configuration</button>
-  <button data-tab="backup">Backup / Restore</button>
+  <button data-tab="backup">Backup / Update</button>
   <span class="rx-mode-indicator" id="rxModeStatus" aria-live="polite">RX/TUNE: RTTY</span>
 </nav>
 
@@ -563,6 +564,15 @@
           <div class="hint">Independent of UART2 transmit mode. Selects the receive decoder and the TFT spectrum/tuning view.</div>
         </div>
         <div class="field">
+          <label for="tftTheme">TFT display theme</label>
+          <select id="tftTheme">
+            <option value="dark">Dark (night)</option>
+            <option value="light">Light (daylight)</option>
+          </select>
+          <div class="hint">Applied at once and saved. Also toggled by a long press (1 s) of the encoder button.
+            The web page has its own 🌓 switch in the header.</div>
+        </div>
+        <div class="field">
           <label><input type="checkbox" id="rxReverse">RTTY RX reverse (REV)</label>
           <div class="hint">Swaps mark and space for decoding, e.g. for a signal received on the other sideband. Uses the Mark/Space tones from the TCI section.</div>
         </div>
@@ -694,6 +704,33 @@
       </div>
       <div class="msg" id="restoreMsg"></div>
     </div>
+    <div class="card">
+      <h2>Firmware update</h2>
+      <p class="hint">Upload <code>firmware.bin</code> (from <code>.pio/build/&lt;env&gt;/</code>). It is written to the spare
+        OTA slot and verified; only then the device switches to it and restarts. A failed or interrupted upload keeps
+        the running firmware. Settings are kept. Refused while transmitting.</p>
+      <div class="field">
+        <input type="file" id="fwFile" accept=".bin,application/octet-stream">
+      </div>
+      <div class="actions">
+        <button class="primary" id="btnFwUpdate">Update firmware</button>
+      </div>
+      <progress id="fwProgress" max="100" value="0" hidden></progress>
+      <div class="msg" id="fwMsg"></div>
+    </div>
+    <div class="card">
+      <h2>Web interface update</h2>
+      <p class="hint">Upload <code>index.html</code> (or another file from <code>data/</code>). Only that file is replaced;
+        <code>config.json</code> is kept, unlike <code>pio run -t uploadfs</code>.</p>
+      <div class="field">
+        <input type="file" id="webFile" accept=".html,.js,.css,.svg,.ico,.png">
+      </div>
+      <div class="actions">
+        <button class="primary" id="btnWebUpdate">Upload web file</button>
+      </div>
+      <progress id="webProgress" max="100" value="0" hidden></progress>
+      <div class="msg" id="webMsg"></div>
+    </div>
   </section>
 
 </main>
@@ -821,6 +858,7 @@
     applyMonitorMode(cfg.rxMonitorMode || 'rtty');
     document.getElementById('cwSpeedWpm').value = cfg.cwSpeedWpm || 20;
     document.getElementById('rxReverse').checked = !!cfg.rxReverse;
+    document.getElementById('tftTheme').value = cfg.tftTheme === 'light' ? 'light' : 'dark';
     document.getElementById('cwPitchHz').value = cfg.cwPitchHz || 700;
     var tci = cfg.tci || {};
     document.getElementById('tciEnabled').checked = !!tci.enabled;
@@ -865,6 +903,7 @@
       uart2Mode: document.getElementById('uart2Mode').value,
       rxMonitorMode: document.getElementById('rxMonitorMode').value,
       rxReverse: document.getElementById('rxReverse').checked,
+      tftTheme: document.getElementById('tftTheme').value,
       cwSpeedWpm: parseInt(document.getElementById('cwSpeedWpm').value, 10),
       tci: {
         enabled: document.getElementById('tciEnabled').checked,
@@ -956,6 +995,63 @@
       }).catch(function () { showMsg(msgEl, 'Request failed.', false); });
     };
     reader.readAsText(fileInput.files[0]);
+  });
+
+  // TFT theme: applied immediately, without the Save button.
+  document.getElementById('tftTheme').addEventListener('change', function (e) {
+    fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tftTheme: e.target.value })
+    });
+  });
+
+  // ---- firmware / web file update (WebUpdate.cpp) ----
+  function uploadFile(url, inputId, progressId, msgId, buttonId, onDone) {
+    var fileInput = document.getElementById(inputId);
+    var msgEl = document.getElementById(msgId);
+    var bar = document.getElementById(progressId);
+    var button = document.getElementById(buttonId);
+    if (!fileInput.files.length) { showMsg(msgEl, 'Choose a file first.', false); return; }
+    var form = new FormData();
+    form.append('file', fileInput.files[0], fileInput.files[0].name);
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    bar.hidden = false;
+    bar.value = 0;
+    button.disabled = true;
+    showMsg(msgEl, 'Uploading…', true);
+    xhr.upload.onprogress = function (e) {
+      if (e.lengthComputable) bar.value = Math.round(e.loaded * 100 / e.total);
+    };
+    xhr.onload = function () {
+      button.disabled = false;
+      var data = {};
+      try { data = JSON.parse(xhr.responseText); } catch (e) { /* keep empty */ }
+      if (xhr.status === 200 && data.ok) onDone(msgEl, data);
+      else showMsg(msgEl, data.message || ('Upload failed (HTTP ' + xhr.status + ').'), false);
+    };
+    xhr.onerror = function () {
+      button.disabled = false;
+      showMsg(msgEl, 'Upload failed (connection lost).', false);
+    };
+    xhr.send(form);
+  }
+  document.getElementById('btnFwUpdate').addEventListener('click', function () {
+    var f = document.getElementById('fwFile').files[0];
+    if (f && !/\.bin$/i.test(f.name)) { showMsg(document.getElementById('fwMsg'), 'Choose a .bin file.', false); return; }
+    if (f && /littlefs|spiffs/i.test(f.name)) {
+      showMsg(document.getElementById('fwMsg'), 'That is a filesystem image, not firmware.', false); return;
+    }
+    uploadFile('/api/update/firmware', 'fwFile', 'fwProgress', 'fwMsg', 'btnFwUpdate', function (msgEl, data) {
+      showMsg(msgEl, 'Firmware written (' + data.bytes + ' bytes). Restarting, the page reloads in 10 s…', true);
+      setTimeout(function () { window.location.reload(); }, 10000);
+    });
+  });
+  document.getElementById('btnWebUpdate').addEventListener('click', function () {
+    uploadFile('/api/update/web', 'webFile', 'webProgress', 'webMsg', 'btnWebUpdate', function (msgEl, data) {
+      showMsg(msgEl, 'Uploaded (' + data.bytes + ' bytes). Reload the page to use it.', true);
+    });
   });
 
   // ---- RTTY monitor: live data from the firmware ----

@@ -26,6 +26,7 @@
 #include "SerialControl.h"
 #include "WinkeyEmulator.h"
 #include "McpIo.h"
+#include "Encoder.h"
 #include "KeyRouter.h"
 #include "StatusDisplay.h"
 #include "WebInterface.h"
@@ -73,6 +74,7 @@ void setup() {
   // display or I/O failure never asserts PTT or keying.
   McpIo::begin();
   KeyRouter::begin();
+  Encoder::begin(); // long press: TFT dark/light
   StatusDisplay::begin();
   StatusDisplay::showSplash(cfg.callsign, FW_VERSION, cfg.pttLeadMs, cfg.pttTailMs);
 

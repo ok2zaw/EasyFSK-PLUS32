@@ -93,8 +93,14 @@ constexpr uint32_t kTxTextHoldMs = 5000;
 struct Theme {
   uint16_t background, panel, grid, fill, text, muted, mark, space, accent, good;
 };
-constexpr Theme kTheme = {0x0000, 0x0842, 0x18C3, 0x0024, 0xBDF7,
-                          0x738E, 0x0618, 0xC3C0, 0xB420, 0x05C0};
+// RGB565. Dark = the demo's night look; light = daylight, dark text on
+// white, darker tone colours so they stay readable on a white background.
+constexpr Theme kDarkTheme = {0x0000, 0x0842, 0x18C3, 0x0024, 0xBDF7,
+                              0x738E, 0x0618, 0xC3C0, 0xB420, 0x05C0};
+constexpr Theme kLightTheme = {0xFFFF, 0xEF5D, 0xCE59, 0xDF1F, 0x10A2,
+                               0x6B6D, 0x0438, 0xC2A0, 0x9B00, 0x0480};
+Theme kTheme = kDarkTheme; // switched by applyTheme()
+bool s_light = false;
 constexpr uint16_t C_RX = 0x03E0;
 constexpr uint16_t C_TX = 0xB800;
 constexpr uint16_t C_WARN = 0xFC00;
@@ -332,10 +338,16 @@ void updateTuning() {
 }
 
 void preparePalette() {
-  // Night palette of the demo: blue -> green -> yellow.
-  const uint8_t night[][3] = {{0, 0, 0}, {0, 0, 45}, {0, 35, 145},
-                              {0, 90, 95}, {0, 150, 35}, {85, 170, 0},
-                              {180, 185, 0}, {220, 205, 0}};
+  // Night palette of the demo: black -> blue -> green -> yellow. Day
+  // palette: white -> light blue -> blue -> violet -> red, so weak noise
+  // stays close to the white background.
+  static const uint8_t kNight[][3] = {{0, 0, 0}, {0, 0, 45}, {0, 35, 145},
+                                      {0, 90, 95}, {0, 150, 35}, {85, 170, 0},
+                                      {180, 185, 0}, {220, 205, 0}};
+  static const uint8_t kDay[][3] = {{255, 255, 255}, {225, 235, 250}, {170, 200, 240},
+                                    {95, 150, 225}, {35, 90, 200}, {40, 40, 165},
+                                    {130, 20, 140}, {200, 0, 50}};
+  const uint8_t(*night)[3] = s_light ? kDay : kNight;
   for (int i = 0; i < 256; ++i) {
     const int scaled = i * 7;
     const int a = scaled / 255;
@@ -352,8 +364,14 @@ void preparePalette() {
                             (base & 31) * 255 / 31};
     uint8_t fill[3], trace[3];
     for (int c = 0; c < 3; ++c) {
-      fill[c] = channels[c] * 3 / 4;
-      trace[c] = channels[c] > 231 ? 255 : channels[c] + 24;
+      if (s_light) {
+        // Pale fill, darker line on the white plot.
+        fill[c] = channels[c] + (255 - channels[c]) / 2;
+        trace[c] = channels[c] * 2 / 3;
+      } else {
+        fill[c] = channels[c] * 3 / 4;
+        trace[c] = channels[c] > 231 ? 255 : channels[c] + 24;
+      }
     }
     s_spectrumFill[y] = s_tft.color565(fill[0], fill[1], fill[2]);
     s_spectrumTrace[y] = s_tft.color565(trace[0], trace[1], trace[2]);
@@ -672,8 +690,17 @@ void handle(const Event &e) {
   }
 }
 
+void applyTheme(bool light) {
+  s_light = light;
+  kTheme = light ? kLightTheme : kDarkTheme;
+  preparePalette();
+  s_layoutDirty = true; // full redraw in the new colours
+  s_footerDirty = true;
+}
+
 void pollConfig() {
   const Config cfg = ConfigStore::get();
+  if (cfg.tftLight != s_light) applyTheme(cfg.tftLight);
 
   Scene scene;
   scene.cw = cfg.rxMonitorMode == RxMonitorMode::Cw;
@@ -837,6 +864,9 @@ void begin() {
   // the reset left the panel blank on the bench (2026-12-01).
   const uint32_t up = millis();
   if (up < 750) delay(750 - up);
+  // Theme before the first fill, so the splash already uses it.
+  s_light = ConfigStore::get().tftLight;
+  kTheme = s_light ? kLightTheme : kDarkTheme;
   s_spi.begin(TFT_SCK_PIN, -1, TFT_MOSI_PIN, -1);
   resetPanel();
   initPanel();

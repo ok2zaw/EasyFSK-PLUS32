@@ -7,12 +7,15 @@
 #include "Version.h"
 #include "WebConfigApi.h"
 #include "WebTxPolicy.h"
+#include "WebUpdate.h"
 
 #include <ESPAsyncWebServer.h>
 #include <AsyncJson.h>
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <ETH.h>
+#include <esp_ota_ops.h>
+#include <esp_system.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -98,6 +101,10 @@ void handleGetSystem(AsyncWebServerRequest *request) {
   root["flashSize"] = ESP.getFlashChipSize();
   root["heapFree"] = ESP.getFreeHeap();
   root["fskUnderruns"] = FskTimer::underrunCount();
+  root["uptimeMs"] = millis();
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  root["appSlot"] = running != nullptr ? running->label : "?";
+  root["resetReason"] = static_cast<int>(esp_reset_reason());
   String body;
   serializeJson(doc, body);
   request->send(200, "application/json", body);
@@ -325,6 +332,7 @@ void begin() {
   server.addHandler(new AsyncCallbackJsonWebHandler("/api/tx/send", handleTxSend));
   server.on("/api/tx/end", HTTP_POST, handleTxEnd);
   server.on("/api/tx/abort", HTTP_POST, handleTxAbort);
+  WebUpdate::registerRoutes(server);
 
   // Only index.html exists; skipping the .gz probe avoids a LittleFS error
   // log line on every page load.

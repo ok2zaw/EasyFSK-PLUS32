@@ -357,6 +357,42 @@ void test_rx_reverse_defaults_off_validates_and_round_trips() {
   TEST_ASSERT_TRUE(loaded.rxReverse);
 }
 
+void test_tft_theme_defaults_dark_validates_and_round_trips() {
+  Config cfg;
+  TEST_ASSERT_FALSE(cfg.tftLight);
+
+  for (const char *bad : {"Light", "", "blue"}) {
+    JsonDocument input;
+    input["tftTheme"] = bad;
+    JsonDocument errorDoc;
+    JsonObject errors = errorDoc.to<JsonObject>();
+    TEST_ASSERT_FALSE(configValidate(input.as<JsonVariantConst>(), cfg, errors));
+    TEST_ASSERT_TRUE(errors["tftTheme"].is<const char *>());
+  }
+  JsonDocument notString;
+  notString["tftTheme"] = true;
+  JsonDocument errorDoc;
+  JsonObject errors = errorDoc.to<JsonObject>();
+  TEST_ASSERT_FALSE(configValidate(notString.as<JsonVariantConst>(), cfg, errors));
+  TEST_ASSERT_FALSE(cfg.tftLight);
+
+  JsonDocument good;
+  good["tftTheme"] = "light";
+  JsonDocument okErrors;
+  JsonObject none = okErrors.to<JsonObject>();
+  TEST_ASSERT_TRUE(configValidate(good.as<JsonVariantConst>(), cfg, none));
+  TEST_ASSERT_TRUE(cfg.tftLight);
+
+  TEST_ASSERT_TRUE(configSave(cfg));
+  Config loaded;
+  TEST_ASSERT_TRUE(configLoad(loaded));
+  TEST_ASSERT_TRUE(loaded.tftLight);
+
+  JsonDocument out;
+  configToJson(loaded, out.to<JsonObject>());
+  TEST_ASSERT_EQUAL_STRING("light", out["tftTheme"]);
+}
+
 void test_cw_pitch_defaults_validates_and_round_trips() {
   Config cfg;
   TEST_ASSERT_EQUAL_UINT16(700, cfg.cwPitchHz);
@@ -398,5 +434,6 @@ int main(int, char **) {
   RUN_TEST(test_save_failure_is_reported);
   RUN_TEST(test_partial_write_failure_preserves_previous_config);
   RUN_TEST(test_rename_failure_preserves_previous_config);
+  RUN_TEST(test_tft_theme_defaults_dark_validates_and_round_trips);
   return UNITY_END();
 }

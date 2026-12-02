@@ -18,6 +18,7 @@
 #include "WebConfigApi.h"
 #include "WebInterface.h"
 #include "Version.h"
+#include "WebUpdate.h"
 
 EspMock ESP;
 ETHClass ETH;
@@ -160,6 +161,12 @@ bool enqueueAbort() {
 }
 
 } // namespace TxManager
+
+// Firmware/web-file upload routes live in WebUpdate.cpp (needs Update.h,
+// not part of this host test); only the registration call is linked here.
+namespace WebUpdate {
+void registerRoutes(AsyncWebServer &) {}
+} // namespace WebUpdate
 
 namespace FskTimer {
 

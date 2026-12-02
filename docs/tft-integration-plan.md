@@ -182,6 +182,13 @@ a počet přechodů na otáčku zatím nejsou určené.
   čítač/řadič enkodéru. Vyřešit před finálním PCB; další volné piny MCP
   nejsou náhradou čítače přechodů.
 
+Stav 0.2.0-dev: `EncoderDecoder` (stavový dekodér kvadratury, krok se
+počítá v klidové poloze A=B=1, tlačítko s debounce 20 ms, dlouhý stisk
+1 s) má host testy včetně zákmitů a vynechaného vzorku. `Encoder` čte
+GPA0–2 každou 1 ms v úloze na jádře 0. Dlouhý stisk přepíná motiv TFT
+(tmavý/světlý). Kroky a krátké stisky se zatím jen počítají pro budoucí
+menu. Na HW zatím neověřeno (MCP není osazené).
+
 ## 6. Úpravy firmwaru
 
 - **McpIo:** jediný vlastník přístupu k MCP, cache registrů, maskované
