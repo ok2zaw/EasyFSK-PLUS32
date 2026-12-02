@@ -26,6 +26,7 @@ int32_t s_steps = 0;
 uint32_t s_clicks = 0;
 volatile bool s_toggleWanted = false;
 bool s_hasMcp = false;
+Counters s_totals; // guarded by s_mux
 QueueHandle_t s_injectQueue = nullptr;
 constexpr int kInjectBatch = 8;
 
@@ -131,10 +132,14 @@ void encoderTask(void *) {
 
     for (int i = 0; i < count; ++i) {
       const auto &ev = events[i];
-      if (ev.steps != 0 || ev.click) {
+      if (ev.steps != 0 || ev.click || ev.longPress || ev.hold) {
         portENTER_CRITICAL(&s_mux);
         s_steps += ev.steps;
         if (ev.click) s_clicks++;
+        s_totals.steps += ev.steps;
+        if (ev.click) s_totals.clicks++;
+        if (ev.longPress) s_totals.longPresses++;
+        if (ev.hold) s_totals.holds++;
         portEXIT_CRITICAL(&s_mux);
       }
 
@@ -197,6 +202,15 @@ bool begin() {
   xTaskCreatePinnedToCore(encoderTask, "Encoder", 4096, nullptr, 2, nullptr, 0);
   return s_hasMcp;
 }
+
+Counters counters() {
+  portENTER_CRITICAL(&s_mux);
+  const Counters c = s_totals;
+  portEXIT_CRITICAL(&s_mux);
+  return c;
+}
+
+bool hardwareKnob() { return s_hasMcp; }
 
 bool inject(Action action) {
   if (s_injectQueue == nullptr) return false;

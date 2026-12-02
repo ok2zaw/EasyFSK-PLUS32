@@ -9,6 +9,7 @@
 #include "WebTxPolicy.h"
 #include "WebUpdate.h"
 #include "MacroStore.h"
+#include "HwCheck.h"
 #include "PcAudio.h"
 #include "Encoder.h"
 #include "StatusDisplay.h"
@@ -366,6 +367,7 @@ void begin() {
   server.on("/api/tx/abort", HTTP_POST, handleTxAbort);
   WebUpdate::registerRoutes(server);
   MacroStore::registerRoutes(server);
+  HwCheck::registerRoutes(server);
 
   // Only index.html exists; skipping the .gz probe avoids a LittleFS error
   // log line on every page load.

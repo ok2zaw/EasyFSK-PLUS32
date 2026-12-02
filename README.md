@@ -186,6 +186,11 @@ not saved; `*` on the TFT marks an unsaved value. 10 s without touching the
 knob reverts it and closes the menu. CW speed and the PC level are live and
 saved 0.4 s after the knob rests.
 
+For hardware bring-up, the Status tab's **Hardware check** (`GET
+/api/hwcheck`) scans I²C, shows the raw encoder A/B/button levels and
+counters, the MCP4017 wanted vs read-back wiper, the key router, TFT frame
+rate and ADC state.
+
 Without the hardware knob (or remotely) the web **Status** tab has a
 virtual knob with the same actions (`POST /api/encoder`, `{"action":
 "left" | "right" | "click" | "long" | "hold"}`).

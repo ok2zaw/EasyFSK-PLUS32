@@ -201,4 +201,13 @@ bool readDeviceByte(uint8_t addr, uint8_t &value, uint32_t timeoutMs) {
 
 uint32_t errorCount() { return s_errors; }
 
+bool probe(uint8_t addr, uint32_t timeoutMs) {
+  if (!busReady()) return false;
+  if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) return false;
+  Wire.beginTransmission(addr);
+  const bool ack = Wire.endTransmission() == 0;
+  xSemaphoreGive(s_mutex);
+  return ack;
+}
+
 } // namespace McpIo

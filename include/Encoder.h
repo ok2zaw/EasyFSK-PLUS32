@@ -32,6 +32,14 @@ bool inject(Action action);
 int32_t takeSteps();
 uint32_t takeClicks();
 
+// Totals since boot (real knob and virtual knob), for the hardware check.
+struct Counters {
+  int32_t steps = 0;
+  uint32_t clicks = 0, longPresses = 0, holds = 0;
+};
+Counters counters();
+bool hardwareKnob(); // MCP23017 present, the real knob is polled
+
 // Shared with the serial console and the web: flips config "tftTheme".
 bool toggleTftTheme();
 

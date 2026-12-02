@@ -20,6 +20,7 @@
 #include "Version.h"
 #include "WebUpdate.h"
 #include "MacroStore.h"
+#include "HwCheck.h"
 #include "PcAudio.h"
 #include "Encoder.h"
 
@@ -174,6 +175,10 @@ void registerRoutes(AsyncWebServer &) {}
 namespace MacroStore {
 void registerRoutes(AsyncWebServer &) {}
 } // namespace MacroStore
+
+namespace HwCheck {
+void registerRoutes(AsyncWebServer &) {}
+} // namespace HwCheck
 
 namespace Encoder {
 std::vector<Action> injected;

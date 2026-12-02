@@ -47,5 +47,8 @@ bool readDeviceByte(uint8_t addr, uint8_t &value, uint32_t timeoutMs = 20);
 
 // Diagnostics.
 uint32_t errorCount();
+// True if a device acknowledges at `addr` (address-only write), under the
+// bus lock. For the hardware check page; false without a bus.
+bool probe(uint8_t addr, uint32_t timeoutMs = 20);
 
 } // namespace McpIo

@@ -25,6 +25,9 @@ void begin();
 State state();
 const char *stateName(); // "off" | "missing" | "ok"
 
+// Reads the wiper back from the chip (hardware check); false if absent.
+bool readWiper(uint8_t &wiper);
+
 // Percentage -> wiper position, with PC_AUDIO_WIPER_INVERT (Pins.h).
 uint8_t wiperFor(uint8_t pct);
 

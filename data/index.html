@@ -277,6 +277,16 @@
       </div>
     </div>
     <div class="card">
+      <h2>Hardware check</h2>
+      <p class="hint">For bring-up of the MCP23017, encoder and MCP4017: I²C scan, raw encoder inputs (turn the knob
+        or press the button and refresh), counters and the digipot read-back.</p>
+      <div class="actions">
+        <button class="secondary" type="button" id="btnHwCheck">Refresh</button>
+        <label style="display:flex; align-items:center; gap:.4rem;"><input type="checkbox" id="hwAuto"> auto (1 s)</label>
+      </div>
+      <pre class="livetext" id="hwReport" style="white-space:pre-wrap; min-height:6rem;">—</pre>
+    </div>
+    <div class="card">
       <h2>Encoder (virtual knob)</h2>
       <p class="hint">Same as the front-panel encoder; the result shows on the TFT.
         CW: turn = speed; Press = edit pitch, turn, Press = confirm and save.
@@ -1662,6 +1672,53 @@
     }).catch(function () { showMsg(msgEl, 'Request failed.', false); });
   });
   loadMacros();
+
+  // ---- hardware check (GET /api/hwcheck) ----
+  function yesNo(v) { return v ? 'yes' : 'no'; }
+  function formatHwReport(r) {
+    var lines = [];
+    var i2c = r.i2c || {};
+    lines.push('I2C bus:        ' + (i2c.bus ? 'up' : 'off') + (i2c.note ? '  (' + i2c.note + ')' : ''));
+    if (i2c.bus) {
+      var devs = (i2c.devices || []).map(function (d) { return d.addr + ' ' + d.name; });
+      lines.push('I2C devices:    ' + (devs.length ? devs.join(', ') : 'none answered'));
+      lines.push('I2C errors:     ' + i2c.errors);
+    }
+    var mcp = r.mcp23017 || {};
+    lines.push('MCP23017:       ' + (mcp.ready ? 'ready' : 'not ready') + (mcp.gpio ? ', GPIO ' + mcp.gpio : ''));
+    if (mcp.encoder) {
+      lines.push('Encoder pins:   A=' + mcp.encoder.a + ' B=' + mcp.encoder.b +
+        ' button=' + (mcp.encoder.buttonPressed ? 'PRESSED' : 'released'));
+    }
+    var e = r.encoder || {};
+    lines.push('Encoder:        ' + (e.hardware ? 'hardware knob' : 'virtual knob only') +
+      ', steps ' + e.steps + ', clicks ' + e.clicks + ', 1-3 s ' + e.longPresses + ', 3 s ' + e.holds);
+    var pc = r.mcp4017 || {};
+    lines.push('MCP4017:        ' + pc.state + ', level ' + pc.levelPct + ' %, wiper wanted ' + pc.wiperWanted +
+      (pc.wiperRead !== undefined ? ', read ' + pc.wiperRead +
+        (pc.wiperRead === pc.wiperWanted ? ' (OK)' : ' (MISMATCH)') : ''));
+    lines.push('Key router:     ' + (r.keyRouterArmed ? 'armed' : 'disarmed'));
+    var t = r.tft || {};
+    lines.push('TFT:            ' + (t.spiHz / 1e6) + ' MHz, ' + t.fps + ' fps, dropped events ' + t.droppedEvents);
+    var a = r.adc || {};
+    lines.push('ADC (GPIO34):   ' + (a.running ? 'running' : 'NOT running') + ', level ' + a.levelPct +
+      ' %, clip events ' + a.clipEvents);
+    return lines.join('\n');
+  }
+  function loadHwCheck() {
+    fetch('/api/hwcheck').then(function (r) { return r.json(); }).then(function (r) {
+      document.getElementById('hwReport').textContent = formatHwReport(r);
+    }).catch(function () {
+      document.getElementById('hwReport').textContent = 'Request failed.';
+    });
+  }
+  var hwTimer = null;
+  document.getElementById('btnHwCheck').addEventListener('click', loadHwCheck);
+  document.getElementById('hwAuto').addEventListener('change', function (e) {
+    clearInterval(hwTimer);
+    hwTimer = e.target.checked ? setInterval(loadHwCheck, 1000) : null;
+    if (e.target.checked) loadHwCheck();
+  });
 
   // ---- virtual encoder knob (POST /api/encoder) ----
   function sendEncoder(action) {

@@ -75,6 +75,8 @@ void begin() {
 
 State state() { return s_state; }
 
+bool readWiper(uint8_t &wiper) { return McpIo::readDeviceByte(MCP4017_ADDR, wiper); }
+
 const char *stateName() {
   switch (s_state) {
     case State::Ok: return "ok";

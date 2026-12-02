@@ -297,6 +297,12 @@ Zjištění z desky (1. 12. 2026):
 
 ## 8. Integrační testy
 
+Pomůcka (2026-12-02): webová karta *Hardware check* (`/api/hwcheck`)
+ukáže I²C sken (0x20 MCP23017, 0x2F MCP4017), surové úrovně A/B/tlačítka
+enkodéru a čítače kroků, zapsanou vs. přečtenou polohu jezdce MCP4017,
+stav směrovače, fps TFT a stav ADC. Vhodné pro body níže bez sériové
+konzole.
+
 - Studený start, EN/USB reset a programování s TFT: žádné PTT/PA/CW
   impulzy, oba klíčovací budiče ve známém stavu.
 - Analyzátorem současně sledovat PTT, PA, KEY_DATA, KEY_SEL, KEY_EN
