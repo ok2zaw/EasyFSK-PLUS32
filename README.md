@@ -59,7 +59,7 @@ handling is not implemented. 0.1.x (LCD, separate CW output on GPIO12) is the `m
 | `PTT_USB_RTS_PIN` | 39 | External hardware PTT-request input (active LOW, **mandatory external pull-up**) |
 | `RX_AUDIO_ADC_PIN` | 34 | RX audio level monitor (ADC1, DMA 20 kHz) |
 | UART2 TX / RX | 15 / 36 | FSK2 at 9600/8-N-1 or Winkey CW at 1200/8-N-2; RX is input-only |
-| TFT SCK / DIN / D/C | 14 / 12 / 2 | ST7789, write-only SPI at 4 MHz mode 3; TFT CS to GND, reset on MCP GPA7. **GPIO12 needs a 10k pull-down** (flash-voltage strap) |
+| TFT SCK / DIN / D/C | 14 / 12 / 2 | ST7789, write-only SPI at 20 MHz mode 3 (verified on the demo wiring; drop `TFT_SPI_HZ` if the final wiring shows errors); TFT CS to GND, reset on MCP GPA7. **GPIO12 needs a 10k pull-down** (flash-voltage strap) |
 | I2C SDA / SCL (MCP23017 @ 0x20) | 32 / 33 | 400 kHz, 3.3V pull-ups; moved off the ESP32 defaults — those pins are used by Ethernet |
 | Ethernet | 19/21/22/25/26/27 (RMII data), 23/18 (MDC/MDIO), 17 (oscillator enable), 0 (REFCLK in) | Fixed by the ESP32 EMAC; PHY address is **1**, not the arduino-esp32 default of 0 |
 

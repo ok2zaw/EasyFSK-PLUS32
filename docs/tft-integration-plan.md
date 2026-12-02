@@ -22,6 +22,9 @@ provizorní piny. Stav jednotlivých kroků je v kapitole 7.
 Uživatel potvrdil funkční TFT při SPI 4 MHz / mode 3 a vypnuté inverzi
 panelu. Po změně datových pinů se toto nastavení ověří znovu; první
 integrace nebude zároveň zvyšovat SPI nad 4 MHz.
+Doplněno 2026-12-02: po integraci ověřeno 20 MHz na demo zapojení
+(obraz bez chyb, 9,5 snímku/s proti 4,1 při 4 MHz), nyní výchozí
+`TFT_SPI_HZ`. Na cílových pinech (DIN GPIO12, D/C GPIO2) ověřit znovu.
 
 ## 2. Cílové přiřazení J1
 
