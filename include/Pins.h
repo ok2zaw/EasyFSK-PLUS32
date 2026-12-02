@@ -72,7 +72,9 @@
 #define TFT_PANEL_WIDTH 240  // panel native size in rotation 0
 #define TFT_PANEL_HEIGHT 320
 #define TFT_ROTATION 1       // landscape, 320x240
+#ifndef TFT_SPI_HZ               // override with -D TFT_SPI_HZ=... for tests
 #define TFT_SPI_HZ 4000000   // user-verified 4MHz / mode 3 / inversion off
+#endif
 #define TFT_INVERT false
 
 #ifdef TFT_LEGACY_WIRING

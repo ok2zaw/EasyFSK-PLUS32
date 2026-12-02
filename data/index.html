@@ -193,7 +193,7 @@
   }
   .monitor-head h3 { margin: 0; font-family: 'Montserrat', sans-serif; font-size: .82rem; letter-spacing: .04em; text-transform: uppercase; }
   .monitor-head span { color: #8f9db8; font-size: .68rem; }
-  .monitor-canvas { display: block; width: 100%; height: 285px; background: #090d1b; }
+  .monitor-canvas { display: block; width: 100%; height: 285px; background: #090d1b; cursor: crosshair; }
   .decoder-panel { margin-top: 1rem; padding: 0; overflow: hidden; }
   .decoder-panel[hidden] { display: none; }
   .tx-panel { margin-top: 1rem; }
@@ -1090,6 +1090,13 @@
   // 'rx' frames carry decoded text. Nothing here is simulated.
   var tuningCanvas = document.getElementById('tuningCanvas');
   var waterfallCanvas = document.getElementById('waterfallCanvas');
+  setTimeout(function () {
+    enableClickTune(tuningCanvas, tuningCanvas);
+    enableClickTune(waterfallCanvas, tuningCanvas);
+    var cwSpec = document.getElementById('cwSpectrumCanvas');
+    enableClickTune(cwSpec, cwSpec);
+    enableClickTune(document.getElementById('cwWaterfallCanvas'), cwSpec);
+  }, 0);
   var decoderToggle = document.getElementById('decoderToggle');
   var decoderPanel = document.getElementById('decoderPanel');
   var transmitterToggle = document.getElementById('transmitterToggle');
@@ -1222,6 +1229,89 @@
 
     drawGuide(ctx, frame, frame.markHz, w, h, '#22d3ee', frame.cw ? 'CW' : 'M');
     if (!frame.cw) drawGuide(ctx, frame, frame.spaceHz, w, h, '#fb923c', 'S');
+
+    // Click-to-tune preview: where the guides would land.
+    if (canvas._hoverHz) {
+      var t = tuneTarget(frame, canvas._hoverHz);
+      ctx.globalAlpha = .55;
+      drawGuide(ctx, frame, t.markHz, w, h, '#ffffff', frame.cw ? '→' : '→M');
+      if (!frame.cw) drawGuide(ctx, frame, t.spaceHz, w, h, '#ffffff', '→S');
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // ---- click-to-tune (spectrum and waterfall) ----
+  // RTTY: click between the two traces; the pair keeps its shift and lands
+  // on the strongest peaks near the click. CW: click the signal; the pitch
+  // snaps to the nearest peak. Mark/Space are also the TCI AFSK TX tones,
+  // so TX follows (as in fldigi).
+  function binCentreHz(frame, i) {
+    return frame.lowHz + (i + .5) * (frame.highHz - frame.lowHz) / frame.bins.length;
+  }
+  function peakNear(frame, hz, radiusHz) {
+    var bins = frame.bins;
+    var sorted = bins.slice().sort(function (a, b) { return a - b; });
+    var median = sorted[Math.floor(sorted.length / 2)];
+    var best = -1, bestLevel = -1;
+    for (var i = 0; i < bins.length; i++) {
+      var f = binCentreHz(frame, i);
+      if (Math.abs(f - hz) <= radiusHz && bins[i] > bestLevel) { best = i; bestLevel = bins[i]; }
+    }
+    // A real tone: at least ~5 dB (21 of 255 per 60 dB) above the median.
+    if (best < 0 || bestLevel < median + 21) return null;
+    // Parabolic refinement between neighbouring bins.
+    var a = bins[best - 1], c = bins[best + 1];
+    var offset = 0;
+    if (a !== undefined && c !== undefined) {
+      var denom = a - 2 * bestLevel + c;
+      if (denom < 0) offset = Math.max(-.5, Math.min(.5, .5 * (a - c) / denom));
+    }
+    return binCentreHz(frame, best + offset);
+  }
+  function tuneTarget(frame, hz) {
+    if (frame.cw) {
+      var p = peakNear(frame, hz, 40);
+      return { markHz: Math.round(Math.max(300, Math.min(1200, p !== null ? p : hz))) };
+    }
+    var shift = frame.spaceHz - frame.markHz; // signed: REV-style pairs keep their order
+    var centre = hz;
+    var m = peakNear(frame, hz - shift / 2, 30);
+    var sp = peakNear(frame, hz + shift / 2, 30);
+    if (m !== null && sp !== null) centre = (m + shift / 2 + sp - shift / 2) / 2;
+    else if (m !== null) centre = m + shift / 2;
+    else if (sp !== null) centre = sp - shift / 2;
+    // Both tones must stay within the TCI limits 300..3000 Hz.
+    var markMin = 300 - Math.min(0, shift);
+    var markMax = 3000 - Math.max(0, shift);
+    var mark = Math.max(markMin, Math.min(markMax, Math.round(centre - shift / 2)));
+    return { markHz: mark, spaceHz: mark + shift };
+  }
+  function canvasHz(canvas, event, frame) {
+    var rect = canvas.getBoundingClientRect();
+    var x = (event.clientX - rect.left) / rect.width;
+    return frame.lowHz + x * (frame.highHz - frame.lowHz);
+  }
+  function applyTune(frame, hz) {
+    var t = tuneTarget(frame, hz);
+    var body = frame.cw ? { cwPitchHz: t.markHz } : { tci: { markHz: t.markHz, spaceHz: t.spaceHz } };
+    fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (data.ok && data.config) fillConfigForm(data.config);
+    }).catch(function () {});
+  }
+  function enableClickTune(canvas, spectrumCanvas) {
+    canvas.title = 'Click to tune';
+    canvas.addEventListener('click', function (e) {
+      if (!lastSpectrum || !Array.isArray(lastSpectrum.bins)) return;
+      applyTune(lastSpectrum, canvasHz(canvas, e, lastSpectrum));
+    });
+    canvas.addEventListener('mousemove', function (e) {
+      if (lastSpectrum) spectrumCanvas._hoverHz = canvasHz(canvas, e, lastSpectrum);
+    });
+    canvas.addEventListener('mouseleave', function () { spectrumCanvas._hoverHz = null; });
   }
 
   function addWaterfallRow(canvas, frame) {

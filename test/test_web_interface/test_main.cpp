@@ -169,6 +169,10 @@ namespace WebUpdate {
 void registerRoutes(AsyncWebServer &) {}
 } // namespace WebUpdate
 
+namespace StatusDisplay {
+uint16_t framesPerSecondX10() { return 0; }
+} // namespace StatusDisplay
+
 namespace PcAudio {
 const char *stateName() { return "off"; }
 } // namespace PcAudio

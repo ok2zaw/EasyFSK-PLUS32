@@ -138,6 +138,9 @@ Scene s_scene;
 
 constexpr const char *kTitle = "EasyFSK PLUS";
 char s_speed[20] = "";
+volatile uint16_t s_fpsX10 = 0;
+uint32_t s_fpsFrames = 0;
+uint32_t s_fpsSinceMs = 0;
 // Encoder feedback (written by the encoder task; single 8/16/32-bit
 // values, read once per frame).
 volatile uint8_t s_encTarget = 0;
@@ -877,6 +880,13 @@ void displayTask(void *) {
       if (s_haveAudio) {
         drawSpectrum();
         drawWaterfall();
+        s_fpsFrames++;
+      }
+      const uint32_t fpsNow = millis();
+      if (fpsNow - s_fpsSinceMs >= 5000) {
+        s_fpsX10 = static_cast<uint16_t>(s_fpsFrames * 10000 / (fpsNow - s_fpsSinceMs));
+        s_fpsFrames = 0;
+        s_fpsSinceMs = fpsNow;
       }
     }
     if (s_footerDirty) drawFooter();
@@ -988,5 +998,6 @@ void appendTxChar(uint8_t asciiByte) {
 }
 
 uint32_t droppedEvents() { return s_dropped; }
+uint16_t framesPerSecondX10() { return s_fpsX10; }
 
 } // namespace StatusDisplay

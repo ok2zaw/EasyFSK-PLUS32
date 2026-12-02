@@ -74,5 +74,7 @@ void appendRxChar(uint8_t asciiByte);
 
 // Diagnostics: events dropped because the display queue was full.
 uint32_t droppedEvents();
+// Spectrum+waterfall frames drawn per second (x10), averaged over ~5 s.
+uint16_t framesPerSecondX10();
 
 } // namespace StatusDisplay

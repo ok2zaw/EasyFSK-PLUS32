@@ -9,6 +9,8 @@
 #include "WebTxPolicy.h"
 #include "WebUpdate.h"
 #include "PcAudio.h"
+#include "StatusDisplay.h"
+#include "Pins.h"
 
 #include <ESPAsyncWebServer.h>
 #include <AsyncJson.h>
@@ -107,6 +109,8 @@ void handleGetSystem(AsyncWebServerRequest *request) {
   root["appSlot"] = running != nullptr ? running->label : "?";
   root["resetReason"] = static_cast<int>(esp_reset_reason());
   root["pcAudio"] = PcAudio::stateName(); // MCP4017: ok | missing | off
+  root["tftFps"] = StatusDisplay::framesPerSecondX10() / 10.0f;
+  root["tftSpiHz"] = TFT_SPI_HZ;
   String body;
   serializeJson(doc, body);
   request->send(200, "application/json", body);
